@@ -1,0 +1,10 @@
+<resources>
+    <string name="thread_replies">Replies</string>
+    <string name="one_reply">1 reply</string>
+    <string name="reply_count">%1$s replies</string>
+    <string name="back_to_comments">Back to comments</string>
+    <string name="no_comments">No comments to show</string>
+    <string name="no_replies">No replies to show</string>
+    <string name="verified_commenter">Verified channel</string>
+    <string name="creator_heart">Heart from the creator</string>
+</resources>

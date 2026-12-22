@@ -1,349 +1,180 @@
-/*
- * SPDX-FileCopyrightText: 2025 NewPipe e.V. <https://newpipe-ev.de>
- * SPDX-License-Identifier: GPL-3.0-or-later
- */
-
-import com.android.build.api.dsl.ApplicationExtension
-import java.util.regex.Pattern
+import java.io.OutputStream
+import java.security.DigestInputStream
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import java.net.URI
+import java.security.MessageDigest
+import java.util.HexFormat
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.android.legacy.kapt)
-    alias(libs.plugins.google.ksp)
-    alias(libs.plugins.jetbrains.kotlin.parcelize)
-    alias(libs.plugins.jetbrains.kotlinx.serialization)
-    alias(libs.plugins.sonarqube)
-    alias(libs.plugins.about.libraries)
-    alias(libs.plugins.androidx.room)
-    checkstyle
+    alias(libs.plugins.compose)
 }
 
-val gitWorkingBranch = providers.exec {
-    commandLine("git", "rev-parse", "--abbrev-ref", "HEAD")
-}.standardOutput.asText.map { it.trim() }
-val defaultBranches = listOf("master", "dev")
-val workingBranch = gitWorkingBranch.getOrElse("")
-val normalizedWorkingBranch = workingBranch
-    .replaceFirst("^[^A-Za-z]+".toRegex(), "")
-    .replace("[^0-9A-Za-z]+".toRegex(), "")
-
-kotlin {
-    jvmToolchain(21)
-}
-
-configure<ApplicationExtension> {
+val keyDir = rootProject.file("signing/private/ytab")
+android {
+    namespace = "de.ytab.app"
     compileSdk {
-        version = release(NEWPIPE_VERSION_SDK_COMPILE_MAJOR) {
-            minorApiLevel = NEWPIPE_VERSION_SDK_COMPILE_MINOR
+        version = release(libs.versions.sdkMajor.get().toInt()) {
+            minorApiLevel = libs.versions.sdkMinor.get().toInt()
         }
     }
-    namespace = NEWPIPE_APPLICATION_ID_OLD
-
+    buildToolsVersion = libs.versions.buildTools.get()
     defaultConfig {
-        applicationId = NEWPIPE_APPLICATION_ID_OLD
-        resValue("string", "app_name", "NewPipe")
-        minSdk {
-            version = release(NEWPIPE_VERSION_SDK_MIN)
-        }
-        targetSdk {
-            version = release(NEWPIPE_VERSION_SDK_TARGET)
-        }
-
-        versionCode = System.getProperty("versionCodeOverride")?.toInt() ?: NEWPIPE_VERSION_CODE
-
-        versionName = NEWPIPE_VERSION_NAME
-        System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        applicationId = "de.ytab.app"
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = 37
+        versionCode = 20
+        versionName = "0.11.1"
+        ndk { abiFilters += "arm64-v8a" }
     }
-
-    buildTypes {
-        debug {
-            isDebuggable = true
-
-            // suffix the app id and the app name with git branch name
-            if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
-                applicationIdSuffix = ".debug"
-                resValue("string", "app_name", "NewPipe Debug")
-            } else {
-                applicationIdSuffix = ".debug.$normalizedWorkingBranch"
-                resValue("string", "app_name", "NewPipe $workingBranch")
-            }
+    signingConfigs {
+        if (keyDir.resolve("password").exists()) create("local") {
+            storeFile = keyDir.resolve("release.p12")
+            storePassword = keyDir.resolve("password").readText().trim()
+            keyAlias = "ytab"
+            keyPassword = storePassword
         }
-
+    }
+    buildTypes {
+        debug { applicationIdSuffix = ".debug" }
         release {
-            System.getProperty("packageSuffix")?.let { suffix ->
-                applicationIdSuffix = suffix
-                resValue("string", "app_name", "NewPipe $suffix")
-            }
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
-
-        register("continuous") {
-            initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            isDefault = true
-
-            // suffix the app id and the app name with git branch name
-            if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
-                applicationIdSuffix = ".continuous"
-                resValue("string", "app_name", "NewPipe Continuous")
-            } else {
-                applicationIdSuffix = ".continuous.$normalizedWorkingBranch"
-                resValue("string", "app_name", "NewPipe $workingBranch")
-            }
+            signingConfig = signingConfigs.findByName("local")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro")
         }
     }
-
-    lint {
-        lintConfig = file("lint.xml")
-        // Continue the debug build even when errors are found
-        abortOnError = false
-    }
-
+    buildFeatures { compose = true }
+    androidResources { localeFilters += listOf("de", "en", "es", "fr") }
+    packaging { jniLibs.useLegacyPackaging = false }
     compileOptions {
-        // Flag to enable support for the new language APIs
-        isCoreLibraryDesugaringEnabled = true
-        encoding = "utf-8"
-    }
-
-    sourceSets {
-        getByName("androidTest") {
-            assets.directories += "$projectDir/schemas"
-        }
-    }
-
-    androidResources {
-        generateLocaleConfig = true
-    }
-
-    buildFeatures {
-        viewBinding = true
-        buildConfig = true
-        resValues = true
-    }
-
-    packaging {
-        resources {
-            // remove two files which belong to jsoup
-            // no idea how they ended up in the META-INF dir...
-            excludes += setOf(
-                "META-INF/README.md",
-                "META-INF/CHANGES",
-                "META-INF/COPYRIGHT" // "COPYRIGHT" belongs to RxJava...
-            )
-        }
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
-
-room3 {
-    schemaDirectory("$projectDir/schemas")
-}
-
-// Custom dependency configuration for ktlint
-val ktlint by configurations.creating
-
-checkstyle {
-    configDirectory = rootProject.file("checkstyle")
-    isIgnoreFailures = false
-    isShowViolations = true
-    toolVersion = libs.versions.checkstyle.get()
-}
-
-tasks.register<Checkstyle>("runCheckstyle") {
-    source("src")
-    include("**/*.java")
-    exclude("**/gen/**")
-    exclude("**/R.java")
-    exclude("**/BuildConfig.java")
-    exclude("main/java/us/shandian/giga/**")
-
-    classpath = configurations.getByName("checkstyle")
-
-    isShowViolations = true
-
-    reports {
-        xml.required = true
-        html.required = true
-    }
-}
-
-val outputDir = project.layout.buildDirectory.dir("reports/ktlint/")
-val inputFiles = fileTree("src") { include("**/*.kt") }
-
-tasks.register<JavaExec>("runKtlint") {
-    inputs.files(inputFiles)
-    outputs.dir(outputDir)
-    mainClass.set("com.pinterest.ktlint.Main")
-    classpath = configurations.getByName("ktlint")
-    args = listOf("--editorconfig=../.editorconfig", "src/**/*.kt")
-    jvmArgs = listOf("--add-opens", "java.base/java.lang=ALL-UNNAMED")
-}
-
-tasks.register<JavaExec>("formatKtlint") {
-    inputs.files(inputFiles)
-    outputs.dir(outputDir)
-    mainClass.set("com.pinterest.ktlint.Main")
-    classpath = configurations.getByName("ktlint")
-    args = listOf("--editorconfig=../.editorconfig", "-F", "src/**/*.kt")
-    jvmArgs = listOf("--add-opens", "java.base/java.lang=ALL-UNNAMED")
-}
-
-tasks.register<CheckDependenciesOrder>("checkDependenciesOrder") {
-    tomlFile = layout.projectDirectory.file("../gradle/libs.versions.toml")
-}
-
-afterEvaluate {
-    tasks.named("preDebugBuild").configure {
-        if (!System.getProperties().containsKey("skipFormatKtlint")) {
-            dependsOn("formatKtlint")
-        }
-        dependsOn("runCheckstyle", "runKtlint", "checkDependenciesOrder")
-    }
-}
-
-sonar {
-    properties {
-        property("sonar.projectKey", "TeamNewPipe_NewPipe")
-        property("sonar.organization", "teamnewpipe")
-        property("sonar.host.url", "https://sonarcloud.io")
-    }
-}
-
 dependencies {
-    // Desugaring
-    coreLibraryDesugaring(libs.android.desugar)
-
-    // NewPipe libraries
-    implementation(projects.shared)
-    implementation(libs.newpipe.nanojson)
-    implementation(libs.newpipe.extractor)
-    implementation(libs.newpipe.filepicker)
-
-    // Checkstyle
-    checkstyle(libs.puppycrawl.checkstyle)
-    debugImplementation(libs.leakcanary)
-    ktlint(libs.pinterest.ktlint)
-
-    // AndroidX
-    implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.cardview)
-    implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.core)
-    implementation(libs.androidx.documentfile)
-    implementation(libs.androidx.fragment)
-    implementation(libs.androidx.lifecycle.livedata)
-    implementation(libs.androidx.lifecycle.viewmodel)
-    implementation(libs.androidx.localbroadcastmanager)
-    implementation(libs.androidx.media)
-    implementation(libs.androidx.preference)
-    implementation(libs.androidx.recyclerview)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.rxjava3)
-    implementation(libs.androidx.sqlite.bundled)
-    ksp(libs.androidx.room.compiler)
-    implementation(libs.androidx.swiperefreshlayout)
-    implementation(libs.androidx.viewpager2)
-    implementation(libs.androidx.work.runtime)
-    implementation(libs.androidx.work.rxjava3)
-    implementation(libs.google.android.material)
-    implementation(libs.androidx.webkit)
-
-    // Coroutines interop
-    implementation(libs.kotlinx.coroutines.rx3)
-
-    // Kotlinx Serialization
-    implementation(libs.kotlinx.serialization.json)
-
-    // Third-party libraries
-    implementation(libs.livefront.bridge)
-    implementation(libs.evernote.statesaver.core)
-    kapt(libs.evernote.statesaver.compiler)
-
-    // HTML parser
-    implementation(libs.jsoup)
-
-    // HTTP client
-    implementation(libs.squareup.okhttp)
-    implementation(libs.squareup.okhttp.brotli)
-
-    // Media player
-    implementation(libs.google.exoplayer.core)
-    implementation(libs.google.exoplayer.dash)
-    implementation(libs.google.exoplayer.database)
-    implementation(libs.google.exoplayer.datasource)
-    implementation(libs.google.exoplayer.hls)
-    implementation(libs.google.exoplayer.mediasession)
-    implementation(libs.google.exoplayer.smoothstreaming)
-    implementation(libs.google.exoplayer.ui)
-
-    // Manager for complex RecyclerView layouts
-    implementation(libs.lisawray.groupie.core)
-    implementation(libs.lisawray.groupie.viewbinding)
-
-    // Image loading
+    implementation(libs.media3.datasource)
+    implementation(project(":core-model"))
+    implementation(project(":engine-playback"))
+    implementation(libs.activity)
+    implementation(libs.android.core)
+    constraints { libs.bundles.runtimePins.get().forEach { implementation(it) } }
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material)
+    implementation(libs.compose.icons)
     implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
-
-    // Markdown library for Android
-    implementation(libs.noties.markwon.core)
-    implementation(libs.noties.markwon.linkify)
-
-    // Crash reporting
-    implementation(libs.acra.core)
-    compileOnly(libs.google.autoservice.annotations)
-    ksp(libs.zacsweers.autoservice.compiler)
-
-    // Properly restarting
-    implementation(libs.jakewharton.phoenix)
-
-    // Reactive extensions for Java VM
-    implementation(libs.reactivex.rxjava)
-    implementation(libs.reactivex.rxandroid)
-    // RxJava binding APIs for Android UI widgets
-    implementation(libs.jakewharton.rxbinding)
-
-    // Date and time formatting
-    implementation(libs.ocpsoft.prettytime)
-
-    // Debugging and memory leak detection
-    debugImplementation(libs.squareup.leakcanary.watcher)
-    debugImplementation(libs.squareup.leakcanary.plumber)
-    debugImplementation(libs.squareup.leakcanary.core)
-    // Debug bridge for Android
-    debugImplementation(libs.facebook.stetho.core)
-    debugImplementation(libs.facebook.stetho.okhttp3)
-
-    // Testing
+    implementation(libs.coil.okhttp)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.lifecycle.viewmodel)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.surface)
     testImplementation(libs.junit)
-    testImplementation(libs.mockito.core)
-
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.runner)
-    androidTestImplementation(libs.androidx.room.testing)
-    androidTestImplementation(libs.assertj.core)
-    androidTestImplementation(libs.androidx.sqlite.bundled)
-    androidTestImplementation(libs.jetbrains.coroutines.test)
+    testRuntimeOnly(libs.launcher)
 }
 
-aboutLibraries {
-    collect {
-        configPath = file("../config/aboutlibraries")
+// Keep cacheable artifact transforms independent of the Gradle script and Project.
+object RuntimeArtifacts {
+    private fun File.hasRuntimeContent(): Boolean = ZipFile(this).use { archive ->
+        val entries = archive.entries().asSequence()
+        if (entries.any { it.name.endsWith(".class") || it.name.startsWith("jni/") ||
+                it.name.startsWith("assets/") || (it.name.startsWith("res/") && !it.isDirectory) }) return true
+        val jar = archive.getEntry("classes.jar") ?: return false
+        ZipInputStream(archive.getInputStream(jar)).use { classes ->
+            generateSequence { classes.nextEntry }.any { it.name.endsWith(".class") }
+        }
     }
-    export {
-        outputFile = file("../shared/src/androidMain/assets/aboutlibraries.json")
-        prettyPrint = true
-        excludeFields.addAll("organization", "scm", "funding")
+
+    // These are the reviewed main artifact licenses. The bundled notices also cover embedded code.
+    private fun ModuleComponentIdentifier.license(): String = when {
+        group == "io.github.biolend83" && module == "castwire" -> "AGPL-3.0"
+        group == "androidx.datastore" && module == "datastore-preferences-external-protobuf" -> "BSD-3-Clause"
+        group.startsWith("androidx.") || group in setOf(
+            "com.google.accompanist", "com.google.guava", "com.google.errorprone", "com.google.j2objc", "com.squareup.okhttp3", "com.squareup.okio",
+            "io.coil-kt.coil3", "io.github.dokar3", "org.conscrypt", "org.jetbrains",
+            "org.jetbrains.compose.foundation", "org.jetbrains.compose.ui", "org.jetbrains.kotlin",
+            "org.jetbrains.kotlinx", "org.jspecify",
+        ) -> "Apache-2.0"
+        else -> error("Review license and notices for $displayName before packaging")
     }
-    library {
-        exclusionPatterns = listOf(
-            Pattern.compile("^com\\.github\\.TeamNewPipe:NewPipeExtractor$"),
-            Pattern.compile("^com\\.evernote:android-state$")
+
+    // AndroidX is addressed by build ID. Central may serve different binaries for one snapshot name.
+    private fun File.sha256(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(inputStream(), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    fun index(artifacts: Set<ResolvedArtifactResult>, expected: String): List<String> {
+        val mutableArtifacts = artifacts.mapNotNull { artifact ->
+            val id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+            if (id.group.startsWith("androidx.") || !id.version.endsWith("-SNAPSHOT")) null
+            else "${artifact.file.sha256()}  ${id.group}:${id.module}:${id.version}"
+        }.sorted()
+        check(mutableArtifacts == expected.trim().lines().filter(String::isNotBlank)) {
+            "Review changed runtime snapshots before updating gradle/runtime-snapshots.sha256:\n" +
+                mutableArtifacts.joinToString("\n")
+        }
+        return artifacts.filter { it.file.hasRuntimeContent() }.map { artifact ->
+            val id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+            "${id.group}:${id.module}:${id.version}:${id.license()}"
+        }.distinct().sorted()
+    }
+}
+
+@CacheableTask
+abstract class RuntimeIndex : DefaultTask() {
+    @get:Input abstract val modules: ListProperty<String>
+    @get:Input abstract val sourceUrl: Property<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val gpl: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val ejs: RegularFileProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val notices: DirectoryProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val root = assets.get().asFile.resolve("about")
+        root.deleteRecursively()
+        root.mkdirs()
+        val source = sourceUrl.get()
+        if (source.isNotEmpty()) {
+            val url = URI(source)
+            require(url.scheme == "https" && url.host != null && url.userInfo == null && url.query == null)
+        }
+        root.resolve("source.txt").writeText(source)
+        root.resolve("modules.txt").writeText(modules.get().joinToString("\n"))
+        val notice = notices.file("sources.tsv").get().asFile.readLines()
+            .single { it.startsWith("OkHttp-PSL-NOTICE.txt\t") }.split('\t')[2]
+        require(notice.startsWith("https://raw.githubusercontent.com/") && notice.endsWith("/NOTICE"))
+        root.resolve("psl-source.txt").writeText(notice.removeSuffix("NOTICE") + "public_suffix_list.dat")
+        gpl.get().asFile.copyTo(root.resolve("GPL-3.0.txt"))
+        notices.asFileTree.matching { include("*.txt") }.forEach { it.copyTo(root.resolve(it.name)) }
+        val header = ejs.get().asFile.readText().substringBefore("*/")
+        require(header.startsWith("/*!") && header.length < 32768 && "Bundled dependencies:" in header)
+        root.resolve("EJS-NOTICE.txt").writeText(
+            header.lineSequence().drop(1).joinToString("\n") { it.removePrefix(" * ").removeSuffix(" *") }
         )
     }
 }
+
+androidComponents.onVariants { variant ->
+    val resolved = configurations.named("${variant.name}RuntimeClasspath").get()
+        .incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts
+    val pins = providers.fileContents(rootProject.layout.projectDirectory.file("gradle/runtime-snapshots.sha256")).asText
+    val task = tasks.register<RuntimeIndex>("generate${variant.name.replaceFirstChar(Char::uppercaseChar)}RuntimeIndex") {
+        modules.set(resolved.resolvedArtifacts.zip(pins) { artifacts, expected ->
+            RuntimeArtifacts.index(artifacts, expected)
+        })
+        sourceUrl.set(providers.gradleProperty("ytabSourceUrl").orElse(""))
+        gpl.set(rootProject.layout.projectDirectory.file("LICENSE"))
+        ejs.set(rootProject.layout.projectDirectory.file("engine-youtube/src/main/assets/ejs/lib.min.js"))
+        notices.set(rootProject.layout.projectDirectory.dir("docs/licenses"))
+        assets.set(layout.buildDirectory.dir("generated/about/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(task, RuntimeIndex::assets)
+}
+
+tasks.withType<Test>().configureEach { useJUnitPlatform() }

@@ -1,0 +1,21 @@
+YTab
+Copyright 2026 YTab contributors
+GNU General Public License, version 3
+
+NewPipe
+Copyright 2017–2024 NewPipe contributors
+Copyright 2025–2026 NewPipe e.V.
+GNU General Public License, version 3 or later
+https://github.com/TeamNewPipe/NewPipe/tree/8e15d04efea1285839c9e1f9fcd0792d8476770b
+
+Changes made by YTab contributors on 2026-12-22
+The NewPipe Room schema was adapted to generate a compatible backup database.
+The TV vector was adapted to use the current theme. The player, channel and feed
+interfaces are implemented in Jetpack Compose.
+
+Castwire
+GNU Affero General Public License, version 3
+https://github.com/biolend83/castwire/tree/b169029d12d417fcb964780374dd1cf74931f8c3
+
+YTab and Castwire retain their respective licenses. The combination is subject
+to the network interaction terms of section 13 of the GNU AGPL version 3.

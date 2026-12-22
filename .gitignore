@@ -1,34 +1,29 @@
 .gradle/
-local.properties
-.DS_Store
-**/build/
-!src/**/build/
-captures/
+.kotlin/
 .idea/
+**/build/
+/release/
 *.iml
-*~
-.weblate
-.kotlin
-*.class
-app/debug/
-app/release/
+local.properties
+.env
+.env.*
 
-# vscode / eclipse files
-*.classpath
-*.project
-*.settings
-bin/
-.vscode/
-*.code-workspace
+# Signing material and local configuration
+/signing/
+/transfer-private/
+*.p12
+*.jks
+*.keystore
+*.key
+*.pem
+secrets.properties
 
-# xcode files
-xcuserdata
-.externalNativeBuild
-.cxx
-node_modules/
-*.xcodeproj/*
-!*.xcodeproj/project.pbxproj
-!*.xcodeproj/xcshareddata/
-!*.xcodeproj/project.xcworkspace/
-!*.xcworkspace/contents.xcworkspacedata
-**/xcshareddata/WorkspaceSettings.xcsettings
+# Packages, backups and local data
+*.aab
+*.apk
+*.apks
+*.zip
+*.db*
+*.sqlite*
+*.hprof
+*.log

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${JAVA_HOME:-}" ] && command -v javac >/dev/null; then
+    export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+fi
+exec ./gradlew "$@"

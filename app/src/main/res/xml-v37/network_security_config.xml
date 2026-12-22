@@ -1,0 +1,6 @@
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <certificateTransparency enabled="true"/>
+        <domainEncryption mode="enabled"/>
+    </base-config>
+</network-security-config>

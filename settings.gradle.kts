@@ -1,38 +1,47 @@
-/*
- * SPDX-FileCopyrightText: 2025 NewPipe e.V. <https://newpipe-ev.de>
- * SPDX-License-Identifier: GPL-3.0-or-later
- */
-enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
-rootProject.name = "NewPipe"
-
+// Fixed build IDs keep all AndroidX snapshots on the same source revision.
 pluginManagement {
     repositories {
-        gradlePluginPortal()
+        maven("https://androidx.dev/studio/builds/17312348/artifacts/artifacts/repository") {
+            content { includeVersionByRegex("com\\.android(\\..*)?|androidx\\.databinding", ".*", ".*-dev.*") }
+        }
+        maven("https://packages.jetbrains.team/maven/p/kt/dev") {
+            content { includeVersionByRegex("org\\.jetbrains\\.kotlin(\\..*)?", ".*", ".*-dev-.*") }
+        }
+        maven("https://central.sonatype.com/repository/maven-snapshots") {
+            content { includeGroup("com.google.devtools.ksp") }
+            mavenContent { snapshotsOnly() }
+        }
         google()
         mavenCentral()
+        gradlePluginPortal()
     }
 }
-
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        maven("https://androidx.dev/snapshots/builds/17312323/artifacts/repository") {
+            mavenContent { snapshotsOnly() }
+            content { includeGroupByRegex("androidx\\..*") }
+        }
+        maven("https://androidx.dev/studio/builds/17312348/artifacts/artifacts/repository") {
+            content { includeVersionByRegex("com\\.android(\\..*)?|androidx\\.databinding", ".*", ".*-dev.*") }
+        }
+        maven("https://packages.jetbrains.team/maven/p/kt/dev") {
+            content { includeVersionByRegex("org\\.jetbrains\\.kotlin(\\..*)?", ".*", ".*-dev-.*") }
+        }
+        maven("https://central.sonatype.com/repository/maven-snapshots") {
+            content {
+                includeGroup("com.google.devtools.ksp")
+                includeGroup("com.squareup.okhttp3")
+                includeGroup("com.squareup.okio")
+                includeGroup("io.coil-kt.coil3")
+                includeGroupByRegex("org\\.junit(\\..*)?")
+            }
+            mavenContent { snapshotsOnly() }
+        }
         google()
         mavenCentral()
-        maven(url = "https://jitpack.io")
-        maven(url = "https://repo.clojars.org")
     }
 }
-include(":app") // androidApp
-include(":desktopApp")
-include("shared")
-
-// Use a local copy of NewPipe Extractor by uncommenting the lines below.
-// We assume, that NewPipe and NewPipe Extractor have the same parent directory.
-// If this is not the case, please change the path in includeBuild().
-
-//    includeBuild("../NewPipeExtractor") {
-//        dependencySubstitution {
-//            substitute(module("com.github.TeamNewPipe:NewPipeExtractor"))
-//                .using(project(":extractor"))
-//        }
-//    }
+rootProject.name = "YTab"
+include(":app", ":core-model", ":engine-youtube", ":engine-playback", ":engine-cast")

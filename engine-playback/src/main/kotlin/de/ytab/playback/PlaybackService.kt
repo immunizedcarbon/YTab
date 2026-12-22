@@ -1,0 +1,123 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package de.ytab.playback
+
+import android.app.PendingIntent
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import de.ytab.cast.CastController
+import de.ytab.core.LibraryDb
+import de.ytab.core.Settings
+import de.ytab.youtube.Youtube
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+
+interface PlaybackHost {
+    val playback: PlaybackDependencies
+}
+
+class PlaybackDependencies(
+    val youtube: Youtube,
+    val db: LibraryDb,
+    val settings: Settings,
+    context: Context,
+) {
+    internal val files =
+        androidx.media3.datasource.DataSource.Factory {
+            androidx.media3.datasource.ContentDataSource(context)
+        }
+    val cache by lazy { MediaCache(context, youtube.dataSourceFactory()) }
+    val casting by lazy { CastController(context.applicationContext, cache.factory) }
+    val session = MutableStateFlow<Playback?>(null)
+    internal val saves = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val progress = WatchProgress(db.library(), saves)
+}
+
+class PlaybackService : MediaSessionService() {
+    private val dependencies
+        get() = (application as PlaybackHost).playback
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var mediaSession: MediaSession
+    private lateinit var device: Device
+    private lateinit var playback: Playback
+    private val callback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(
+                network: Network,
+                caps: android.net.NetworkCapabilities,
+            ) {
+                device.updateNetwork(caps)
+                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    scope.launch { playback.networkRestored() }
+            }
+        }
+
+    override fun onCreate() {
+        super.onCreate()
+        device = Device(this)
+        val preload =
+            DefaultPreloadManager.Builder(this) { _: Int ->
+                    DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(3000)
+                }
+                .setDataSourceFactory(dependencies.cache.factory)
+                .setRenderersFactory(device.renderers())
+                .setLoadControl(device.loadControl())
+        val player =
+            preload.buildExoPlayer(
+                ExoPlayer.Builder(this)
+                    .setSeekBackIncrementMs(10_000)
+                    .setSeekForwardIncrementMs(10_000)
+            )
+        player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        player.setHandleAudioBecomingNoisy(true)
+        player.setWakeMode(C.WAKE_MODE_NETWORK)
+        player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+        val endpoint =
+            QueuePlayer(
+                player,
+                { playback.next(autoplay = playback.state.value.wantsPlayback) },
+                { play -> if (play != playback.state.value.wantsPlayback) playback.toggle() },
+                { playback.close() },
+            )
+        mediaSession =
+            MediaSession.Builder(this, endpoint)
+                .apply {
+                    packageManager.getLaunchIntentForPackage(packageName)?.let {
+                        setSessionActivity(
+                            PendingIntent.getActivity(
+                                this@PlaybackService,
+                                0,
+                                it,
+                                PendingIntent.FLAG_IMMUTABLE,
+                            )
+                        )
+                    }
+                }
+                .build()
+        playback =
+            Playback(player, preload.build(), dependencies, device, scope, mediaSession, endpoint)
+        scope.launch { playback.state.collect(endpoint::update) }
+        dependencies.session.value = playback
+        device.network.registerDefaultNetworkCallback(callback)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) =
+        if (controllerInfo.isTrusted || controllerInfo.uid == applicationInfo.uid) mediaSession
+        else null
+
+    override fun onDestroy() {
+        device.network.unregisterNetworkCallback(callback)
+        dependencies.session.value = null
+        playback.release()
+        scope.cancel()
+        mediaSession.release()
+        super.onDestroy()
+    }
+}

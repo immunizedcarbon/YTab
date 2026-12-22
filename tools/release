@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${JAVA_HOME:-}" ] && command -v javac >/dev/null; then
+    export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+fi
+tools/check-project.py
+tools/setup-signing.sh
+tools/build "$@" clean :app:testDebugUnitTest :core-model:testDebugUnitTest :engine-youtube:testDebugUnitTest :engine-playback:testDebugUnitTest :engine-cast:testDebugUnitTest lintRelease :app:assembleRelease
+grep -Fq 'Lde/ytab/app/MainActivity;' app/build/intermediates/merged_startup_profile/release/mergeReleaseStartupProfile/startup-prof.txt
+tools/verify-apk.py
+mkdir -p release
+install -m 0644 app/build/outputs/apk/release/app-release.apk release/YTab-arm64.apk
+(cd release && sha256sum YTab-arm64.apk >YTab-arm64.apk.sha256 && sha256sum -c YTab-arm64.apk.sha256)

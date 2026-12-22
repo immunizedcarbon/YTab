@@ -1,0 +1,6 @@
+*.sh text eol=lf
+gradlew text eol=lf
+gradlew.bat -text
+tools/* text eol=lf
+gradle/wrapper/gradle-wrapper.jar binary
+docs/licenses/* -text

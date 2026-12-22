@@ -1,0 +1,98 @@
+{
+  "videoDetails": {
+    "videoId": "jNQXAC9IVRw",
+    "lengthSeconds": "19",
+    "isLiveContent": false
+  },
+  "streamingData": {
+    "adaptiveFormats": [
+      {
+        "itag": 134,
+        "mimeType": "video/mp4; codecs=\"avc1.4D400C\"",
+        "height": 240,
+        "width": 320,
+        "contentLength": "322379",
+        "initRange": {
+          "start": "0",
+          "end": "738"
+        },
+        "indexRange": {
+          "start": "739",
+          "end": "806"
+        },
+        "fps": 15,
+        "bitrate": 150749
+      },
+      {
+        "itag": 140,
+        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "contentLength": "309288",
+        "audioChannels": 2,
+        "initRange": {
+          "start": "0",
+          "end": "722"
+        },
+        "indexRange": {
+          "start": "723",
+          "end": "778"
+        },
+        "bitrate": 130171
+      },
+      {
+        "itag": 140,
+        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "contentLength": "309197",
+        "audioChannels": 2,
+        "initRange": {
+          "start": "0",
+          "end": "631"
+        },
+        "indexRange": {
+          "start": "632",
+          "end": "687"
+        },
+        "bitrate": 130072,
+        "isDrc": true
+      },
+      {
+        "itag": 251,
+        "mimeType": "audio/webm; codecs=\"opus\"",
+        "contentLength": "252182",
+        "audioChannels": 2,
+        "initRange": {
+          "start": "0",
+          "end": "258"
+        },
+        "indexRange": {
+          "start": "259",
+          "end": "292"
+        },
+        "bitrate": 106944
+      },
+      {
+        "itag": 251,
+        "mimeType": "audio/webm; codecs=\"opus\"",
+        "contentLength": "255427",
+        "audioChannels": 2,
+        "initRange": {
+          "start": "0",
+          "end": "258"
+        },
+        "indexRange": {
+          "start": "259",
+          "end": "292"
+        },
+        "bitrate": 108013,
+        "isDrc": true
+      }
+    ],
+    "serverAbrStreamingUrl": "https://example.googlevideo.com/abr"
+  },
+  "playerConfig": {
+    "mediaCommonConfig": {
+      "mediaUstreamerRequestConfig": {
+        "videoPlaybackUstreamerConfig": "AQ=="
+      }
+    }
+  }
+}

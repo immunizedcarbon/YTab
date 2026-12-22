@@ -1,17 +1,37 @@
 # YTab
 
-YTab is an independent fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. It keeps NewPipe’s familiar layout and focuses on YouTube. Follow channels, watch videos or listen with the screen off. No sign-in is required.
+YTab is an independent fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. You can cast straight to your TV, bookmark a video in one tap and play downloads without leaving the app.
 
 **Android 15 or later** · **64-bit ARM** · English, German, French and Spanish
 
-## Using YTab
+## What’s different from NewPipe?
 
-- **Catch up on your channels.** Refresh **What’s new** when you want to see new uploads and upcoming streams. You can also refresh a single group of channels. The **Live** tab shows public streams for your chosen region and language.
-- **Listen while you browse.** Press and hold a video and choose **Background**. Drag tracks into a different order in the queue without changing the saved playlist.
-- **Save for later.** A bookmark adds a video to **Saved videos**. Download the video or just the audio if you want to play it offline.
-- **Watch on a larger screen.** On a tablet, keep the video in view alongside comments or related videos. YTab also supports Google Cast, FCast and DLNA. Cast only on a trusted network. The Google Cast library doesn’t verify the receiver’s certificate.
+[NewPipe](https://newpipe.net/) brings YouTube, PeerTube, SoundCloud and other services together. YTab focuses on YouTube alone. Both apps let you follow channels, make playlists and listen in the background without signing in.
 
-Coming from NewPipe? Import a backup in **Settings** to bring over YouTube subscriptions, channel groups, playlists, history and playback positions. YTab supports NewPipe’s version 9 database format. Downloaded media stays separate.
+| Task | [NewPipe 0.29.3](https://github.com/TeamNewPipe/NewPipe/releases/tag/v0.29.3) | YTab |
+| --- | --- | --- |
+| Save a video | Add it to a local playlist. | Tap the bookmark to add it to **Saved videos**, newest first. |
+| Play a download | Choose an app to open the file. | Choose **Play** or **Background** right in YTab. |
+| Watch on TV | Send a video to Kodi through the Kore app. | Pick a Google Cast, FCast or DLNA receiver directly in the player. |
+
+**Offline playback.** Download an interview, watch the first half on the train, then tap **Background** and listen to the rest on your walk home. YTab uses the same file, so you only download it once.
+
+**Casting.** When you disconnect from the TV, YTab waits for you to tap **Play** before resuming on your phone. Use a trusted network for casting, since the Google Cast library doesn’t verify the receiver’s certificate.
+
+## Browsing YouTube
+
+- **Subscriptions and live streams.** Refresh **What’s new** for all your subscriptions or just one channel group. Choose a country and language for public streams in the separate **Live** tab. Both lists refresh only when you ask.
+- **Tablet layout.** In landscape, keep the video and its details on the left while you browse comments or related videos on the right.
+- **Comment sorting.** Switch between **Top comments** and **Newest first** when YouTube offers both options.
+
+## Try YTab alongside NewPipe
+
+Both apps can stay installed. You can copy your YouTube library over in two steps.
+
+1. In NewPipe, go to **Settings → Backup and restore → Export database**.
+2. In YTab, go to **Settings → Local backup → Import backup** and select the ZIP.
+
+YTab imports subscriptions, channel groups, playlists, history and playback positions from NewPipe backups that use database version 9. The ZIP contains personal data, so keep it private. Downloaded media stays separate.
 
 ## Building from source
 

@@ -1,4 +1,4 @@
-# YTab
+# <img src="docs/ytab.svg" width="48" height="48" align="middle" alt=""> YTab
 
 YTab is an independent, YouTube-only fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. You can cast straight to your TV, bookmark a video in one tap and play downloads without leaving the app.
 

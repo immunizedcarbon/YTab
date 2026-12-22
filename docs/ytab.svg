@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="14 14 80 80">
+  <title>YTab</title>
+  <rect x="14" y="14" width="80" height="80" rx="18" fill="#CD201F"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M42,32H56Q59,32 62,34L82,49Q87,53 82,58L59,75Q57,76 54,76H34Q30,76 31,71L40,35Q40.5,32 42,32ZM49,43L49,65L66,54Z"/>
+  <path fill="#FFFFFF" d="M32,34Q33,31 36,32L26,72Q22,71 23,67Z"/>
+</svg>

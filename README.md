@@ -1,14 +1,14 @@
 # YTab
 
-YTab is an independent fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. You can cast straight to your TV, bookmark a video in one tap and play downloads without leaving the app.
+YTab is an independent, YouTube-only fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. You can cast straight to your TV, bookmark a video in one tap and play downloads without leaving the app.
 
 **Android 15 or later** · **64-bit ARM** · English, German, French and Spanish
 
 ## What’s different from NewPipe?
 
-[NewPipe](https://newpipe.net/) brings YouTube, PeerTube, SoundCloud and other services together. YTab focuses on YouTube alone. Both apps let you follow channels, make playlists and listen in the background without signing in.
+[NewPipe](https://newpipe.net/) brings YouTube, PeerTube, SoundCloud and other services together. If you use NewPipe for YouTube, you’ll find the familiar layout, local subscriptions, playlists and background playback here too. Neither app requires you to sign in.
 
-| Task | [NewPipe 0.29.3](https://github.com/TeamNewPipe/NewPipe/releases/tag/v0.29.3) | YTab |
+| Task | NewPipe | YTab |
 | --- | --- | --- |
 | Save a video | Add it to a local playlist. | Tap the bookmark to add it to **Saved videos**, newest first. |
 | Play a download | Choose an app to open the file. | Choose **Play** or **Background** right in YTab. |
@@ -31,11 +31,17 @@ Both apps can stay installed. You can copy your YouTube library over in two step
 1. In NewPipe, go to **Settings → Backup and restore → Export database**.
 2. In YTab, go to **Settings → Local backup → Import backup** and select the ZIP.
 
-YTab imports subscriptions, channel groups, playlists, history and playback positions from NewPipe backups that use database version 9. The ZIP contains personal data, so keep it private. Downloaded media stays separate.
+YTab imports subscriptions, channel groups, playlists, history and playback positions from NewPipe backups that use [database schema 9](core-model/src/main/assets/newpipe-v9.sql). The ZIP contains personal data, so keep it private. Downloaded media stays separate.
+
+## Inside YTab
+
+YTab’s own Android code and unit tests are **100% Kotlin** across all five modules. The app targets Android 17 (`targetSdk 37`) and supports Android 15 and later (`minSdk 35`).
+
+Jetpack Compose handles the phone and tablet layouts. Media3 powers playback and Android’s media controls. When you bookmark a video, Room and Kotlin Flow update **Saved videos** without a manual refresh.
 
 ## Building from source
 
-YTab uses Kotlin, Jetpack Compose and Media3. The [version catalog](gradle/libs.versions.toml) includes preview and snapshot builds. The build checks selected snapshots against [recorded checksums](gradle/runtime-snapshots.sha256), so a changed upstream artifact can stop a fresh build.
+The [version catalog](gradle/libs.versions.toml) includes preview and snapshot builds. The build checks selected snapshots against [recorded checksums](gradle/runtime-snapshots.sha256), so a changed upstream artifact can stop a fresh build.
 
 On Linux, install JDK 17, Python 3.11 or later, OpenSSL and the Android SDK. Set `ANDROID_HOME` to the SDK directory.
 

@@ -26,8 +26,8 @@ android {
         applicationId = "de.ytab.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 37
-        versionCode = 23
-        versionName = "0.11.4"
+        versionCode = 24
+        versionName = "0.11.5"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {

@@ -16,7 +16,9 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 | Play a download | Choose an app to open the file. | Choose **Play** or **Background** right in YTab. |
 | Watch on TV | Send a video to Kodi through the Kore app. | Pick a Google Cast, FCast or DLNA receiver directly in the player. |
 
-**Switching apps.** Go to your home screen while watching a video and YTab keeps the same audio stream playing. Choose **Background** when you want to start with just the audio.
+**Switching apps.** Head to your home screen and the audio keeps playing. When YouTube provides separate tracks or DASH, YTab can stop loading the picture until you return. Picture-in-picture keeps the video visible. HLS and streams that bundle audio and video may still use video data.
+
+**Listening on the go.** Choose **Background** to start with just the audio when a separate track is available. By default, YTab only tries to cache the whole track on unmetered connections. You can change this under **Settings → Playback → Preload full audio**. Use **Download** if you need a copy for later.
 
 **Offline playback.** Download an interview, watch the first half on the train, then tap **Background** and listen to the rest on your walk home. YTab uses the same file, so you only download it once.
 

@@ -1,3 +1,4 @@
 <resources>
     <string name="transfer_channel">Téléchargements</string>
+    <string name="close_player">Fermer le lecteur</string>
 </resources>

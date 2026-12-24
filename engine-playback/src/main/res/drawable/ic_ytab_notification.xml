@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- The small monochrome mark needs wider gaps and no adaptive launcher padding. -->
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M9,4H13Q14,4 15,5L22,10Q24,12 22,14L15,19Q14,20 13,20H5Q4,20 4.5,18L8,5Q8.3,4 9,4ZM10,8V16L16,12Z M4.5,5Q5,4 6.5,4L2.5,19Q0.5,19 1,17Z" />
+</vector>

@@ -2,10 +2,14 @@
 
 package de.ytab.playback
 
+import android.media.AudioManager
+import android.media.VolumeProvider
+import android.media.session.MediaController
 import androidx.media3.session.MediaSession
 import de.ytab.cast.Receiver
 import de.ytab.youtube.FormatChangedException
 import de.ytab.youtube.Streams
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -32,6 +36,38 @@ internal constructor(
     val queueErrors = errors.asSharedFlow()
     val active
         get() = output != null
+
+    private val systemController by lazy(LazyThreadSafetyMode.NONE) {
+        MediaController(deps.context, session.platformToken)
+    }
+
+    // The platform may still report local playback during a handoff. Never adjust the phone
+    // while the picker or the video surface is controlling the receiver.
+    private fun remoteOutput() =
+        systemController.playbackInfo.takeIf {
+            it.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE &&
+                it.volumeControl == VolumeProvider.VOLUME_CONTROL_ABSOLUTE && it.maxVolume > 0
+        }
+
+    fun stepVolume(raise: Boolean) {
+        if (!active || controller.volumeLevel.value == null) return
+        if (remoteOutput() == null)
+            controller.adjustVolume(if (raise) REMOTE_VOLUME_STEP else -REMOTE_VOLUME_STEP)
+        else systemController.adjustVolume(
+            if (raise) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            AudioManager.FLAG_SHOW_UI,
+        )
+    }
+
+    fun setVolume(level: Float) {
+        if (!active || controller.volumeLevel.value == null) return
+        val output = remoteOutput()
+        if (output == null) controller.volume(level)
+        else systemController.setVolumeTo(
+            (level.coerceIn(0f, 1f) * output.maxVolume).roundToInt(),
+            AudioManager.FLAG_SHOW_UI,
+        )
+    }
 
     internal val changingItem
         get() = transition?.isActive == true

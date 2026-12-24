@@ -432,7 +432,7 @@ private fun Header(vm: MainModel, owner: Screen, pager: PagerState?, menu: () ->
                                 )
                                 HorizontalDivider()
                             }
-                            listOf(Page.QUEUE, Page.HISTORY, Page.DOWNLOADS, Page.SETTINGS)
+                            listOf(Page.QUEUE, Page.HISTORY, Page.DOWNLOADS)
                                 .filterNot { it == page }
                                 .forEach { item ->
                                     DropdownMenuItem(

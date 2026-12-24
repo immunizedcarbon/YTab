@@ -1,1 +1,4 @@
-<resources><string name="transfer_channel">Downloads</string></resources>
+<resources>
+    <string name="transfer_channel">Downloads</string>
+    <string name="close_player">Close player</string>
+</resources>

@@ -8,6 +8,8 @@ import com.google.common.util.concurrent.Futures
 import de.ytab.cast.CastController
 import kotlin.math.roundToInt
 
+internal const val REMOTE_VOLUME_STEP = .05f
+
 /** A remote Media3 endpoint, so system media and volume commands follow the actual output. */
 internal class RemotePlayer(private val playback: Playback, private val cast: CastController) :
     SimpleBasePlayer(Looper.getMainLooper()) {
@@ -24,7 +26,8 @@ internal class RemotePlayer(private val playback: Playback, private val cast: Ca
                 Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
                 Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
             )
-        if (now.duration > 0)
+        val seekable = now.duration > 0 && now.streams?.live != true
+        if (seekable)
             controls.addAll(
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_BACK,
@@ -36,8 +39,8 @@ internal class RemotePlayer(private val playback: Playback, private val cast: Ca
         val data =
             MediaItemData.Builder(video.id)
                 .setMediaItem(video.sessionItem())
-                .setDurationUs(if (now.duration > 0) now.duration * 1000 else C.TIME_UNSET)
-                .setIsSeekable(now.duration > 0)
+                .setDurationUs(if (seekable) now.duration * 1000 else C.TIME_UNSET)
+                .setIsSeekable(seekable)
                 .build()
         val timeline = buildList {
             add(data)
@@ -79,9 +82,9 @@ internal class RemotePlayer(private val playback: Playback, private val cast: Ca
         cast.volume(deviceVolume / 100f)
     }
 
-    override fun handleIncreaseDeviceVolume(flags: Int) = command { cast.adjustVolume(.05f) }
+    override fun handleIncreaseDeviceVolume(flags: Int) = command { cast.adjustVolume(REMOTE_VOLUME_STEP) }
 
-    override fun handleDecreaseDeviceVolume(flags: Int) = command { cast.adjustVolume(-.05f) }
+    override fun handleDecreaseDeviceVolume(flags: Int) = command { cast.adjustVolume(-REMOTE_VOLUME_STEP) }
 
     override fun handleSetDeviceMuted(muted: Boolean, flags: Int) = command { cast.mute(muted) }
 

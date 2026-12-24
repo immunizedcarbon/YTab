@@ -134,6 +134,7 @@ internal constructor(
             }
             snapshot()
             seconds++
+            budget.onProgress(now.streams?.live == true, seconds)
             if (seconds % 5 == 0) save()
             if (seconds % 15 == 0) adjust()
         }
@@ -789,18 +790,21 @@ internal constructor(
         if (cause == ErrorKind.Decoder && now.picture != null)
             manualHeight = (now.picture!!.height - 1).coerceAtLeast(144)
         val streams = now.streams
+        val windowExpired =
+            streams?.live == true &&
+                error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
         if (
             streams?.live == true &&
                 streams.hls != null &&
                 streams.dash != null &&
                 cause.automaticRetry &&
-                error.errorCode != PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                !windowExpired
         )
             preferLiveDash = false
-        recover(cause)
+        recover(cause, windowExpired)
     }
 
-    private fun recover(kind: ErrorKind) {
+    private fun recover(kind: ErrorKind, windowExpired: Boolean = false) {
         burst?.cancel()
         val failure = budget.failure(kind, device.online)
         current.update {
@@ -811,6 +815,14 @@ internal constructor(
             )
         }
         if (failure is Phase.Recovering) {
+            // A long pause can outlive the current playlist. Try its live edge once before
+            // resolving the whole title again. This counts against the same retry limit.
+            if (windowExpired && failure.attempt == 1) {
+                liveClock = LiveClock()
+                player.seekToDefaultPosition()
+                player.prepare()
+                return
+            }
             val backoff =
                 if (kind == ErrorKind.Expired && failure.attempt == 1) 1L
                 else (500L shl (failure.attempt - 1)) + Random.nextLong(200)

@@ -71,6 +71,17 @@ private fun playerEase(progress: Float, start: Float, end: Float): Float {
 @Stable
 internal class PlayerMotion(initial: Float) {
     var progress by mutableFloatStateOf(initial)
+    var dragging by mutableStateOf(false)
+
+    fun expandedOnRelease(mini: Boolean, travelDp: Float, velocityDp: Float): Boolean {
+        val moved = (if (mini) 1f - progress else progress) * travelDp
+        val threshold = minOf(.32f * travelDp, 148f)
+        // A fast tap just beyond touch slop must not fling the whole player.
+        if (moved >= minOf(12f, threshold) && kotlin.math.abs(velocityDp) > 650f)
+            return velocityDp < 0f
+        return if (moved >= threshold) mini else !mini
+    }
+
     val showControls by derivedStateOf(structuralEqualityPolicy()) { progress < .08f }
     val compact by derivedStateOf(structuralEqualityPolicy()) { progress >= .78f }
     val controlsAlpha

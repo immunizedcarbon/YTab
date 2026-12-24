@@ -156,7 +156,6 @@
     <string name="empty_playlist">Cette playlist est vide.</string>
     <string name="remove_queue">Retirer de la file d’attente</string>
     <string name="remove_list">Retirer de la playlist</string>
-    <string name="muted">Son coupé</string>
     <string name="copy_title">Copier le titre</string>
     <string name="open_youtube">Ouvrir dans YouTube</string>
     <string name="open_failed">Impossible d’ouvrir ce lien.</string>

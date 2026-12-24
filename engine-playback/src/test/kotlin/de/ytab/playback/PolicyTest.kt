@@ -165,6 +165,19 @@ class PolicyTest {
     }
 
     @Test
+    fun onlySustainedLivePlaybackRestoresAutomaticRetries() {
+        val recovery = Recovery(1)
+        val first = Phase.Recovering(ErrorKind.Network, 1)
+        assertEquals(first, recovery.failure(ErrorKind.Network, true))
+        repeat(2) { recovery.onProgress(live = true, consecutiveSeconds = 59) }
+        recovery.onProgress(live = false, consecutiveSeconds = 60)
+        assertEquals(Phase.Failed(ErrorKind.Network), recovery.failure(ErrorKind.Network, true))
+        recovery.onProgress(live = true, consecutiveSeconds = 60)
+        assertEquals(first, recovery.failure(ErrorKind.Network, true))
+        assertEquals(Phase.Failed(ErrorKind.Network), recovery.failure(ErrorKind.Network, true))
+    }
+
+    @Test
     fun offlineWaitDoesNotSpendTheRecoveryBudget() {
         val recovery = Recovery(1)
         assertEquals(Phase.WaitingForNetwork, recovery.failure(ErrorKind.Network, false))

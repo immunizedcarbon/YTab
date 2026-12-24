@@ -9,6 +9,8 @@ import android.net.Network
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import de.ytab.cast.CastController
@@ -26,7 +28,7 @@ class PlaybackDependencies(
     val youtube: Youtube,
     val db: LibraryDb,
     val settings: Settings,
-    context: Context,
+    internal val context: Context,
 ) {
     internal val files =
         androidx.media3.datasource.DataSource.Factory {
@@ -61,6 +63,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).build().apply {
+                setSmallIcon(R.drawable.ic_ytab_notification)
+            }
+        )
         device = Device(this)
         val preload =
             DefaultPreloadManager.Builder(this) { _: Int ->
@@ -86,8 +93,17 @@ class PlaybackService : MediaSessionService() {
                 { play -> if (play != playback.state.value.wantsPlayback) playback.toggle() },
                 { playback.close() },
             )
+        // Keep the transport slots free. Both endpoints already close the session on STOP.
+        val close =
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setPlayerCommand(Player.COMMAND_STOP)
+                .setCustomIconResId(R.drawable.ic_close_player)
+                .setDisplayName(getString(R.string.close_player))
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build()
         mediaSession =
             MediaSession.Builder(this, endpoint)
+                .setMediaButtonPreferences(listOf(close))
                 .apply {
                     packageManager.getLaunchIntentForPackage(packageName)?.let {
                         setSessionActivity(

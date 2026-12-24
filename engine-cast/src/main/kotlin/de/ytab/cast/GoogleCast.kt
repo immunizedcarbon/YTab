@@ -74,6 +74,7 @@ internal class GoogleCast(
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val receiverReady = CompletableDeferred<Unit>()
     @Volatile private var app: App? = null
     @Volatile private var status: Status? = null
     @Volatile private var pending: Loading? = null
@@ -90,11 +91,15 @@ internal class GoogleCast(
     override val finished
         get() = !lost && status?.state == "FINISHED"
 
+    val buffering
+        get() = status?.state == "BUFFERING"
+
     override val canReplace
         get() = connected() && pending == null
 
     private fun stopped() {
         lost = true
+        receiverReady.complete(Unit)
         pending?.ready?.complete(false)
     }
 
@@ -137,6 +142,7 @@ internal class GoogleCast(
         if (receiver != null) {
             app = App(receiver.transport, receiver.session ?: bound?.session)
             lastReceiverStatus = clock()
+            receiverReady.complete(Unit)
         }
     }
 
@@ -235,11 +241,14 @@ internal class GoogleCast(
             message("LAUNCH") { put("appId", CastSession.DEFAULT_MEDIA_RECEIVER) },
             20_000,
         )
-        if (app == null) {
-            delay(1500)
-            link.request(RECEIVER, DEVICE, message("GET_STATUS"), 8000)
+        // Castwire may resume a request before the listener has bound the receiver.
+        if (app == null && withTimeoutOrNull(1500) { receiverReady.await() } == null) {
+            withTimeout(8000) {
+                val reply = link.request(RECEIVER, DEVICE, message("GET_STATUS"), 8000)
+                if (reply.obj("status")?.mediaReceiver() != null) receiverReady.await()
+            }
         }
-        val target = app ?: throw IOException("Receiver unavailable")
+        val target = app?.takeUnless { lost } ?: throw IOException("Receiver unavailable")
         link.send(CONNECTION, target.transport, message("CONNECT"), false)
         scope.launch {
             var tick = 0

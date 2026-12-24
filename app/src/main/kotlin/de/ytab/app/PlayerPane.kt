@@ -8,7 +8,6 @@ import android.view.WindowInsetsController
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -128,11 +127,13 @@ internal fun BoxScope.PlayerPane(
         val density = LocalDensity.current
         val miniHeight = minOf(MiniPlayerHeight, maxHeight)
         val travel = with(density) { (maxHeight - miniHeight).toPx().coerceAtLeast(1f) }
-        var dragging by remember(video.id, full) { mutableStateOf(false) }
-        LaunchedEffect(target, dragging, predictingBack, full, video.id) {
-            if (!dragging && !predictingBack && motion.progress != target)
+        val settling by remember(motion, target) {
+            derivedStateOf { !motion.dragging && motion.progress != target }
+        }
+        LaunchedEffect(motion, target, settling, predictingBack) {
+            if (settling && !predictingBack)
                 animate(motion.progress, target, animationSpec = navigationTween()) { value, _ ->
-                    motion.progress = value
+                    if (!motion.dragging) motion.progress = value
                 }
         }
         val landscape = !full && maxWidth >= 640.dp && maxWidth > maxHeight
@@ -156,48 +157,16 @@ internal fun BoxScope.PlayerPane(
                 else -> minOf(wide * 9 / 16, maxHeight * .74f)
             }
         val initialTop = if (landscape && !tablet) (maxHeight - initialHeight) / 2 else 0.dp
-        fun dragBy(dy: Float) {
-            motion.progress = (motion.progress + dy / travel).coerceIn(0f, 1f)
-        }
-
-        fun settle(velocity: Float) {
-            val fling = with(density) { 650.dp.toPx() }
-            val threshold = minOf(.32f, with(density) { 148.dp.toPx() } / travel)
-            vm.expanded =
-                when {
-                    velocity > fling -> false
-                    velocity < -fling -> true
-                    mini -> motion.progress < 1f - threshold
-                    else -> motion.progress < threshold
-                }
-            dragging = false
-        }
-
-        // Own both axes on the mini bar. A diagonal upward drag must not move the
-        // drawer underneath. Keep the gesture attached while the compact row disappears.
-        val miniDrag =
-            if (mini)
-                Modifier.draggable2D(
-                    state = rememberDraggable2DState { dragBy(it.y) },
-                    onDragStarted = { dragging = true },
-                    onDragStopped = { settle(it.y) },
-                )
-            else Modifier
-        val videoDrag =
-            if (!mini && !full)
-                Modifier.draggable(
-                    state = rememberDraggableState { dragBy(it) },
-                    orientation = Orientation.Vertical,
-                    onDragStarted = { dragging = true },
-                    onDragStopped = { settle(it) },
-                )
-            else Modifier
+        // Keep the gesture on the whole mini bar even as its controls fade away.
+        val drag =
+            if (full || predictingBack) Modifier
+            else Modifier.playerDrag(motion, mini, travel) { vm.expanded = it }
         val divider = MaterialTheme.colorScheme.outlineVariant
         // Keep the viewport fixed. Only the picture changes size while the sheet moves.
         Surface(
             Modifier.fillMaxSize()
                 .offset { IntOffset(0, (travel * motion.progress).roundToInt()) }
-                .then(miniDrag)
+                .then(if (mini) drag else Modifier)
                 .drawBehind {
                     if (motion.sheetAlpha > 0f) drawRect(surface, alpha = motion.sheetAlpha)
                     if (motion.barAlpha > 0f) {
@@ -237,7 +206,7 @@ internal fun BoxScope.PlayerPane(
                             }
                         }
                         .background(Color.Black)
-                        .then(videoDrag)
+                        .then(if (mini) Modifier else drag)
                 ) {
                     if (!now.audioOnly && !remote) VideoSurface(session.player, now.playing)
                     if (remote || now.showCover) {
@@ -260,7 +229,7 @@ internal fun BoxScope.PlayerPane(
                                         }
                                     }
                             ) {
-                                if (remote) CastStatus(vm, receiver?.name.orEmpty())
+                                if (remote) CastStatus(receiver?.name.orEmpty())
                                 Controls(vm, session, now, activity, chapters, remote, tablet)
                             }
                         }
@@ -437,16 +406,9 @@ private fun BoxScope.VideoCover(
 }
 
 @Composable
-private fun BoxScope.CastStatus(vm: MainModel, name: String) {
-    val level by vm.castPicker.controller.volumeLevel.collectAsStateWithLifecycle()
-    val muted by vm.castPicker.controller.muted.collectAsStateWithLifecycle()
-    val sound =
-        when {
-            muted == true -> " · " + stringResource(R.string.muted)
-            else -> level?.let { " · ${(it * 100).roundToInt()}%" }.orEmpty()
-        }
+private fun BoxScope.CastStatus(name: String) {
     Text(
-        stringResource(R.string.cast_active, name) + sound,
+        stringResource(R.string.cast_active, name),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier =

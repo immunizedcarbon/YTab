@@ -91,18 +91,17 @@ internal class CastPickerState(
     }
 
     fun volumeKey(event: KeyEvent): Boolean {
-        val direction =
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> .05f
-                KeyEvent.KEYCODE_VOLUME_DOWN -> -.05f
-                KeyEvent.KEYCODE_VOLUME_MUTE -> 0f
-                else -> return false
-            }
-        if (playback.session.value?.cast?.active != true || controller.receiver.value == null)
-            return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount % 4 == 0) {
-            if (direction != 0f) controller.adjustVolume(direction)
-            else if (event.repeatCount == 0) controller.muted.value?.let { controller.mute(!it) }
+        val cast = playback.session.value?.cast ?: return false
+        if (!cast.active || controller.receiver.value == null) return false
+        val down = event.action == KeyEvent.ACTION_DOWN
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN ->
+                if (down && event.repeatCount % 4 == 0)
+                    cast.stepVolume(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            KeyEvent.KEYCODE_VOLUME_MUTE ->
+                if (down && event.repeatCount == 0) controller.muted.value?.let { controller.mute(!it) }
+            else -> return false
         }
         return true
     }

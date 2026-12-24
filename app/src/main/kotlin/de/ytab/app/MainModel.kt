@@ -216,8 +216,16 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
                 }
         }
         viewModelScope.launch {
-            session
-                .flatMapLatest { it?.state ?: emptyFlow() }
+            playing
+                .onEach { item ->
+                    // Android can stop playback while this screen is in the background.
+                    if (item.video == null && session.value?.state?.value?.video == null) {
+                        full = false
+                        expanded = false
+                        restoreVideo = false
+                        castPicker.close()
+                    }
+                }
                 .map { item ->
                     val video = item.video ?: return@map null
                     val resolved = item.streams?.video

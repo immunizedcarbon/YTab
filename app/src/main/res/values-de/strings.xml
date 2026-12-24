@@ -156,7 +156,6 @@
     <string name="empty_playlist">Diese Wiedergabeliste ist leer.</string>
     <string name="remove_queue">Aus Warteschlange entfernen</string>
     <string name="remove_list">Aus Wiedergabeliste entfernen</string>
-    <string name="muted">Stumm</string>
     <string name="copy_title">Titel kopieren</string>
     <string name="open_youtube">In YouTube öffnen</string>
     <string name="open_failed">Die App konnte den Link nicht öffnen.</string>

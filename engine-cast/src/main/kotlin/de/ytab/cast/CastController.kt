@@ -185,6 +185,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
         duration = if (streams.live) 0L else streams.video.durationMs
         progress.value = receiverPosition(position, duration, at)
         active.value = client.playing() ?: autoplay
+        wake.update(client.wakeAction)
         updateVolume(client)
         waiting.value = false
         monitor = scope.launch { follow(client) }
@@ -213,7 +214,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
                     progress.value = receiverPosition(position, duration, progress.value)
                     client.playing()?.let { active.value = it }
                     updateVolume(client)
-                    wake.update(client.playing() == true && !client.finished)
+                    wake.update(client.wakeAction)
                     if (client.finished) {
                         val now = SystemClock.elapsedRealtime()
                         if (deadline == 0L) deadline = now + 25_000
@@ -262,7 +263,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
     fun pause() = send {
         pause()
         active.value = false
-        wake.update(false)
+        wake.update(RelayWakeAction.Release)
     }
 
     fun seek(at: Long) = send { seek(at.coerceAtLeast(0)) }
@@ -300,7 +301,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
     private fun disconnectLocked(requested: Boolean = false) {
         monitor?.cancel()
         monitor = null
-        wake.update(false)
+        wake.update(RelayWakeAction.Release)
         val client = remote
         remote = null
         stopping = null

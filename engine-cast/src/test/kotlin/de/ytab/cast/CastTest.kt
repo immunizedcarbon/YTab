@@ -1,6 +1,8 @@
 package de.ytab.cast
 
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assertions.*
@@ -48,7 +50,7 @@ class CastTest {
             assertEquals(.3f, google.level())
             assertEquals(false, google.muted())
             assertEquals(listOf("level", "level", "muted"), link.volumeKeys)
-            assertEquals(3, link.volumeReads)
+            assertEquals(3, link.receiverStatusRequests)
         } finally {
             google.release(false)
         }
@@ -84,6 +86,65 @@ class CastTest {
             assertEquals(-1, media.getValue("duration").jsonPrimitive.int)
             assertFalse(link.lastLoad.containsKey("currentTime"))
             assertEquals(true, google.playing())
+        } finally {
+            google.release(true)
+        }
+    }
+
+    @Test
+    fun lateLaunchNotificationStartsWithoutAnotherStatusRequest() = runBlocking {
+        val link = FakeReceiver(deferLaunch = true)
+        val google = GoogleCast(link)
+        try {
+            val load = async(start = CoroutineStart.UNDISPATCHED) {
+                google.load("live", HlsRelay.MIME, "", 0, isLive = true)
+            }
+            assertEquals(0, link.loads)
+            link.device("own")
+            load.await()
+            assertEquals(1, link.loads)
+            assertEquals(0, link.receiverStatusRequests)
+        } finally {
+            google.release(true)
+        }
+    }
+
+    @Test
+    fun disconnectWhileWaitingForLaunchPreventsLoad() = runBlocking {
+        val link = FakeReceiver(deferLaunch = true)
+        val google = GoogleCast(link)
+        try {
+            val load = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { google.load("live", HlsRelay.MIME, "", 0, isLive = true) }
+            }
+            link.disconnect()
+            link.device("own")
+            assertTrue(load.await().exceptionOrNull() is IOException)
+            assertEquals(0, link.loads)
+            assertEquals(0, link.receiverStatusRequests)
+        } finally {
+            google.release(false)
+        }
+    }
+
+    @Test
+    fun liveBufferingKeepsTheExistingWakeTimeoutWithoutRenewingIt() = runBlocking {
+        val link = FakeReceiver()
+        val google = GoogleCast(link)
+        try {
+            google.load("live", HlsRelay.MIME, "", 0, isLive = true)
+            assertEquals(RelayWakeAction.Renew, google.wakeAction)
+            repeat(2) {
+                link.notifyMedia(1, "BUFFERING")
+                assertNull(google.playing())
+                assertEquals(RelayWakeAction.Keep, google.wakeAction)
+            }
+            link.notifyMedia(1, "PAUSED")
+            assertEquals(RelayWakeAction.Release, google.wakeAction)
+            link.playing(1)
+            assertEquals(RelayWakeAction.Renew, google.wakeAction)
+            link.finish(1)
+            assertEquals(RelayWakeAction.Release, google.wakeAction)
         } finally {
             google.release(true)
         }
@@ -144,6 +205,7 @@ class CastTest {
                 2 -> clock += 16_000
             }
             assertFalse(google.connected())
+            assertEquals(RelayWakeAction.Release, google.wakeAction)
             google.pause()
             google.setLevel(.5f)
             google.release(true)
@@ -171,8 +233,10 @@ class CastTest {
     }
 }
 
-private class FakeReceiver : CastLink {
+private class FakeReceiver(private val deferLaunch: Boolean = false) : CastLink {
     private lateinit var receive: (String, String, JsonObject) -> Unit
+    lateinit var disconnect: () -> Unit
+        private set
     private var id = 0
     private var level = .6f
     private var muted = true
@@ -180,7 +244,7 @@ private class FakeReceiver : CastLink {
     var currentId: Int? = null
     var loads = 0
     var launches = 0
-    var volumeReads = 0
+    var receiverStatusRequests = 0
     lateinit var lastLoad: JsonObject
     var closed = false
     val commands = mutableListOf<Pair<String, Int>>()
@@ -188,6 +252,7 @@ private class FakeReceiver : CastLink {
 
     override fun listen(onMessage: (String, String, JsonObject) -> Unit, onClosed: () -> Unit) {
         receive = onMessage
+        disconnect = onClosed
     }
 
     override fun send(namespace: String, destination: String, body: JsonObject, withId: Boolean) {
@@ -221,8 +286,11 @@ private class FakeReceiver : CastLink {
                 }
             }
         when (body.getValue("type").jsonPrimitive.content) {
-            "LAUNCH" -> launches++
-            "GET_STATUS" -> volumeReads++
+            "LAUNCH" -> {
+                launches++
+                if (deferLaunch) return device("own", notify = false)
+            }
+            "GET_STATUS" -> receiverStatusRequests++
             "SET_VOLUME" -> {
                 val value = body.getValue("volume").jsonObject
                 volumeKeys.add(value.keys.single())
@@ -235,7 +303,7 @@ private class FakeReceiver : CastLink {
         return device("own")
     }
 
-    fun device(session: String): JsonObject = buildJsonObject {
+    fun device(session: String, notify: Boolean = true): JsonObject = buildJsonObject {
         put("type", "RECEIVER_STATUS")
         putJsonObject("status") {
             putJsonObject("volume") {
@@ -251,7 +319,7 @@ private class FakeReceiver : CastLink {
             }
         }
     }
-        .also { receive("urn:x-cast:com.google.cast.receiver", "receiver-0", it) }
+        .also { if (notify) receive("urn:x-cast:com.google.cast.receiver", "receiver-0", it) }
 
     fun playing(id: Int) = notifyMedia(id, "PLAYING")
 
@@ -260,7 +328,7 @@ private class FakeReceiver : CastLink {
         notifyMedia(id, "IDLE")
     }
 
-    private fun notifyMedia(id: Int, state: String, requestId: Int = 0) {
+    fun notifyMedia(id: Int, state: String, requestId: Int = 0) {
         receive(
             "urn:x-cast:com.google.cast.media",
             "transport",

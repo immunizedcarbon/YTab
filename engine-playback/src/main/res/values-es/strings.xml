@@ -1,3 +1,4 @@
 <resources>
     <string name="transfer_channel">Descargas</string>
+    <string name="close_player">Cerrar el reproductor</string>
 </resources>

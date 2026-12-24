@@ -156,7 +156,6 @@
     <string name="empty_playlist">This playlist is empty.</string>
     <string name="remove_queue">Remove from queue</string>
     <string name="remove_list">Remove from playlist</string>
-    <string name="muted">Muted</string>
     <string name="copy_title">Copy title</string>
     <string name="open_youtube">Open in YouTube</string>
     <string name="open_failed">Could not open this link.</string>

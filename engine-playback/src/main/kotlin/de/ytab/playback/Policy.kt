@@ -201,6 +201,12 @@ class Recovery(private val maxAttempts: Int = 3) {
         attempts = 0
     }
 
+    // The progress loop restarts on every interruption. A long broadcast may encounter
+    // unrelated outages, whereas a single bad stream must still exhaust its retries.
+    internal fun onProgress(live: Boolean, consecutiveSeconds: Int) {
+        if (live && consecutiveSeconds == 60) reset()
+    }
+
     fun failure(kind: ErrorKind, online: Boolean): Phase =
         when {
             !kind.automaticRetry -> Phase.Failed(kind)

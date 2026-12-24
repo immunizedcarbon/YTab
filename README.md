@@ -2,7 +2,7 @@
 
 YTab is an independent, YouTube-only fork of [NewPipe](https://github.com/TeamNewPipe/NewPipe) for Android. You can cast straight to your TV, bookmark a video in one tap and play downloads without leaving the app.
 
-**Android 15 or later** · **64-bit ARM** · English, German, French and Spanish
+**[Download the latest release](https://github.com/immunizedcarbon/YTab/releases/latest)** · Android 15 or later · 64-bit ARM · English, German, French and Spanish
 
 ## What’s different from NewPipe?
 

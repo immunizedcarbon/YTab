@@ -156,7 +156,6 @@
     <string name="empty_playlist">Esta lista de reproducción está vacía.</string>
     <string name="remove_queue">Quitar de la cola</string>
     <string name="remove_list">Quitar de la lista de reproducción</string>
-    <string name="muted">Sin sonido</string>
     <string name="copy_title">Copiar título</string>
     <string name="open_youtube">Abrir en YouTube</string>
     <string name="open_failed">No se ha podido abrir este enlace.</string>

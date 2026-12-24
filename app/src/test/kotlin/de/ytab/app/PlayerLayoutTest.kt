@@ -6,6 +6,27 @@ import org.junit.jupiter.api.Test
 
 class PlayerLayoutTest {
     @Test
+    fun slowDragUsesDistanceAndQuickFlicksWorkInBothDirections() {
+        fun release(mini: Boolean, movedDp: Float, velocityDp: Float, travelDp: Float = 800f): Boolean {
+            val fraction = movedDp / travelDp
+            val motion = PlayerMotion(if (mini) 1f - fraction else fraction)
+            return motion.expandedOnRelease(mini, travelDp, velocityDp)
+        }
+
+        assertTrue(release(false, 80f, 0f))
+        assertFalse(release(false, 160f, 0f))
+        assertFalse(release(false, 80f, 0f, travelDp = 200f))
+        assertFalse(release(true, 80f, 0f))
+        assertTrue(release(true, 160f, 0f))
+        assertFalse(release(false, 35f, 900f))
+        assertTrue(release(true, 35f, -900f))
+        assertTrue(release(false, 185f, -900f))
+        assertFalse(release(true, 185f, 900f))
+        assertTrue(release(false, 4f, 1400f))
+        assertFalse(release(true, 4f, -1400f))
+    }
+
+    @Test
     fun navigationAndSideInsetsAreOnlyCountedOnce() {
         // A 100px corner with a 40px navigation bar leaves a 60/80/100 triangle.
         assertEquals(20, cornerInsetPx(radius = 100, dx = 100, dy = 60))

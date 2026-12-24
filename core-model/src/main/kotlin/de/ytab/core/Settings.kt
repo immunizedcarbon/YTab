@@ -120,7 +120,7 @@ internal object SettingsCodec {
     fun groups(input: JSONObject): Map<String, Set<String>> = buildMap {
         val raw = input.optJSONObject("ytab_groups") ?: return@buildMap
         raw.keys().forEach { name ->
-            if (name.isBlank() || name.length > 4096) return@forEach
+            if (name.isBlank() || name.length > LIBRARY_TEXT_LIMIT) return@forEach
             val ids = raw.optJSONArray(name) ?: return@forEach
             val channels = buildSet {
                 repeat(ids.length()) { i ->

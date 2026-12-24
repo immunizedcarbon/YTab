@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
 internal const val MAX_TIMESTAMP = 4_102_444_800_000L
+internal const val LIBRARY_TEXT_LIMIT = 4096
 internal val PLAYLIST_ID = Regex("[a-zA-Z0-9_-]{2,100}")
 
 /** A timestamp and a deterministic tie break form a total order. A newer seek may go backwards. */
@@ -79,7 +80,7 @@ data class Subscription(@PrimaryKey val id: String, val name: String, val avatar
 
 /** Older NewPipe archives may contain names made solely of spaces or invisible characters. */
 fun String.hasVisibleName() =
-    length in 1..4096 &&
+    length in 1..LIBRARY_TEXT_LIMIT &&
         '\u0000' !in this &&
         codePoints().anyMatch {
             !Character.isWhitespace(it) &&
@@ -93,7 +94,7 @@ internal fun Shelf.valid() =
     key.isNotBlank() &&
         key.length <= 8192 &&
         '\u0000' !in key &&
-        name.length <= 4096 &&
+        name.length <= LIBRARY_TEXT_LIMIT &&
         '\u0000' !in name &&
         (remoteId.isEmpty() || PLAYLIST_ID.matches(remoteId))
 
@@ -119,7 +120,7 @@ internal fun movedEntries(
 }
 
 internal fun String.safeImageUrl(): String {
-    if (length !in 1..4096) return ""
+    if (length !in 1..LIBRARY_TEXT_LIMIT) return ""
     val uri =
         try {
             URI(this)
@@ -140,6 +141,10 @@ internal fun String.safeImageUrl(): String {
 
 @Entity(primaryKeys = ["term", "at"], indices = [Index("at")])
 data class SearchEntry(val term: String, val at: Long)
+
+/** Match the archive reader's UTF-16 limit, including for previously stored pasted text. */
+internal fun List<SearchEntry>.storableSearches() =
+    filter { it.term.length in 1..LIBRARY_TEXT_LIMIT && '\u0000' !in it.term }
 
 @Entity(indices = [Index("state")])
 data class Transfer(
@@ -248,9 +253,15 @@ abstract class Library : WatchHistory {
 
     @Query("SELECT * FROM Visit") abstract suspend fun visits(): List<Visit>
 
-    @Query("SELECT * FROM SearchEntry") abstract suspend fun queries(): List<SearchEntry>
+    @Query("SELECT * FROM SearchEntry WHERE length(term) BETWEEN 1 AND $LIBRARY_TEXT_LIMIT")
+    protected abstract suspend fun storedSearches(): List<SearchEntry>
 
-    @Query("SELECT term FROM SearchEntry GROUP BY term ORDER BY MAX(at) DESC LIMIT 15")
+    suspend fun queries() = storedSearches().storableSearches()
+
+    @Query(
+        """SELECT term FROM SearchEntry WHERE length(term) BETWEEN 1 AND $LIBRARY_TEXT_LIMIT
+        GROUP BY term ORDER BY MAX(at) DESC LIMIT 15"""
+    )
     abstract fun recentQueries(): Flow<List<String>>
 
     @Query("SELECT * FROM Entry ORDER BY shelf,ordinal") abstract suspend fun entries(): List<Entry>
@@ -263,7 +274,12 @@ abstract class Library : WatchHistory {
     abstract suspend fun addVisits(rows: List<Visit>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    abstract suspend fun addSearches(rows: List<SearchEntry>)
+    protected abstract suspend fun insertSearches(rows: List<SearchEntry>)
+
+    suspend fun addSearches(rows: List<SearchEntry>) {
+        val valid = rows.storableSearches()
+        if (valid.isNotEmpty()) insertSearches(valid)
+    }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun subscribe(rows: List<Subscription>)

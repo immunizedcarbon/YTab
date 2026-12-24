@@ -151,12 +151,13 @@ internal object BackupArchive {
     private const val SETTINGS = 1 shl 20
     private const val EXTRA = 8 shl 20
 
-    fun write(output: OutputStream, file: File, shared: JSONObject, extra: JSONObject) {
+    fun write(file: File, shared: JSONObject, extra: JSONObject, openOutput: () -> OutputStream) {
         require(file.length() in 1..DATABASE.toLong())
         val preferences = shared.toString().encodeToByteArray()
         val metadata = extra.toString().encodeToByteArray()
         require(preferences.size <= SETTINGS && metadata.size <= EXTRA)
-        ZipOutputStream(output.buffered()).use { zip ->
+        // Opening a document for writing may already truncate it. Validate first.
+        ZipOutputStream(openOutput().buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("newpipe.db"))
             file.inputStream().use { it.copyTo(zip) }
             zip.closeEntry()
@@ -299,7 +300,7 @@ class NewPipeBackup(
             }
         }
 
-    suspend fun export(output: OutputStream) =
+    suspend fun export(openOutput: () -> OutputStream) =
         withContext(Dispatchers.IO) {
             val options = prefs.snapshot()
             val snapshot = db.withReadTransaction {
@@ -325,12 +326,7 @@ class NewPipeBackup(
                     check(checked.stats == snapshot.stats)
                     check(checked.bookmarks.toSet() == snapshot.bookmarks.toSet())
                 }
-                BackupArchive.write(
-                    output,
-                    file,
-                    SettingsCodec.export(options, false),
-                    extra,
-                )
+                BackupArchive.write(file, SettingsCodec.export(options, false), extra, openOutput)
             }
             snapshot.stats
         }
@@ -386,7 +382,7 @@ class NewPipeBackup(
 
         private fun Cursor.text(index: Int): String {
             val value = getString(index).orEmpty()
-            require(value.length <= 4096)
+            require(value.length <= LIBRARY_TEXT_LIMIT)
             remainingChars -= value.length
             require(remainingChars >= 0)
             return value

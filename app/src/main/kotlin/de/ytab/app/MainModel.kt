@@ -624,8 +624,8 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
                 val stats =
                     withContext(Dispatchers.IO) {
                         if (export)
-                            requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use {
-                                graph.backup.export(it)
+                            graph.backup.export {
+                                requireNotNull(app.contentResolver.openOutputStream(uri, "wt"))
                             }
                         else
                             requireNotNull(app.contentResolver.openInputStream(uri)).use {

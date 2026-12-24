@@ -19,6 +19,37 @@ class BackupTest {
     private val two = "UC" + "B".repeat(22)
 
     @Test
+    fun unsupportedSearchesDoNotBlockBackingUpTheRestOfTheHistory() {
+        val short = SearchEntry("example", 1L)
+        val atLimit = SearchEntry("🎬".repeat(2048), 2L)
+        val history =
+            listOf(
+                short,
+                SearchEntry("x".repeat(4097), 3L),
+                atLimit,
+                atLimit.copy(term = atLimit.term + "x"),
+                SearchEntry("before\u0000after", 4L),
+                short.copy(at = 5L),
+            )
+        assertEquals(listOf(short, atLimit, short.copy(at = 5L)), history.storableSearches())
+    }
+
+    @Test
+    fun invalidArchiveDoesNotOpenOrTruncateTheDestination() {
+        val destination = newFile().apply { writeText("previous backup") }
+        val database = newFile()
+        fun write(settings: JSONObject) =
+            BackupArchive.write(database, settings, JSONObject()) { destination.outputStream() }
+
+        assertThrows(IllegalArgumentException::class.java) { write(JSONObject()) }
+        database.writeText("database")
+        assertThrows(IllegalArgumentException::class.java) {
+            write(JSONObject().put("large", "a".repeat(1 shl 20)))
+        }
+        assertEquals("previous backup", destination.readText())
+    }
+
+    @Test
     fun mergePreservesBothOrdersAndDuplicateOccurrences() {
         val current = listOf(Entry("a", 0, "local"), Entry("a", 2, "shared"))
         val incoming =
@@ -172,12 +203,9 @@ class BackupTest {
         val options = JSONObject().put("ytab_autoplay", true).put("playback_pitch_key", 1.25)
         val file = newFile().apply { writeText("synthetic database payload") }
         val bytes = ByteArrayOutputStream()
-        BackupArchive.write(
-            bytes,
-            file,
-            SettingsCodec.export(options, false),
-            snapshot.extra(options),
-        )
+        BackupArchive.write(file, SettingsCodec.export(options, false), snapshot.extra(options)) {
+            bytes
+        }
         val names =
             ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
                 generateSequence { zip.nextEntry?.name }.toList()
@@ -216,12 +244,9 @@ class BackupTest {
         val file = newFile().apply { writeText("synthetic database payload") }
         val out = ByteArrayOutputStream()
         val options = JSONObject()
-        BackupArchive.write(
-            out,
-            file,
-            SettingsCodec.export(options, false),
-            snapshot.extra(options),
-        )
+        BackupArchive.write(file, SettingsCodec.export(options, false), snapshot.extra(options)) {
+            out
+        }
         val imported = BackupArchive.extract(out.toByteArray().inputStream(), newFile())
         assertEquals(1, snapshot.stats.saved)
         assertEquals(0, snapshot.stats.history)

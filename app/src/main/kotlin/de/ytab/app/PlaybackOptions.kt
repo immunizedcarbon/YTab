@@ -21,6 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.ytab.playback.NowPlaying
 import de.ytab.playback.Playback
+import de.ytab.playback.SubtitleChoice
 import de.ytab.youtube.Track
 import java.text.NumberFormat
 import java.util.Locale
@@ -73,6 +74,16 @@ private fun trackLabel(language: String?, label: String, fallback: Int): String 
 internal fun Track.audioDetail() =
     listOfNotNull(codecName, bitrate.takeIf { it > 0 }?.let { "${it/1000} kb/s" })
         .joinToString(" · ")
+
+// YouTube may already label an ASR track in a language different from the app's.
+private val automaticCaptionLabel =
+    Regex(
+        """\b(?:auto[- ‑]?generated|automatic(?:ally)?|automatisch|automatiquement|automáticamente)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+internal fun SubtitleChoice.needsAutomaticNote(name: String) =
+    automatic && !automaticCaptionLabel.containsMatchIn(name)
 
 @Composable
 internal fun SelectionDialog(
@@ -156,7 +167,7 @@ internal fun SelectionDialog(
                 now.subtitleChoices.forEach { choice ->
                     val name = trackLabel(choice.language, choice.label, R.string.subtitles)
                     val note =
-                        if (choice.automatic && !name.contains("automati", true))
+                        if (choice.needsAutomaticNote(name))
                             stringResource(R.string.automatic_caption)
                         else null
                     Choice(name, choice.selected, note) {

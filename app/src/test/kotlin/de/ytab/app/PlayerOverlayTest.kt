@@ -4,11 +4,28 @@ import androidx.compose.runtime.mutableStateOf
 import de.ytab.core.Video
 import de.ytab.playback.NowPlaying
 import de.ytab.playback.Phase
+import de.ytab.playback.SubtitleChoice
 import de.ytab.youtube.Streams
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PlayerOverlayTest {
+    @Test
+    fun automaticCaptionNotesDoNotRepeatTheProviderLabel() {
+        val track = SubtitleChoice("asr", "en", "", automatic = true, selected = false)
+        for (name in
+            listOf(
+                "English (auto-generated)",
+                "English (Auto‑Generated)",
+                "Deutsch (automatisch erstellt)",
+                "Español (generados automáticamente)",
+                "Français (générés automatiquement)",
+            )
+        ) assertFalse(track.needsAutomaticNote(name), name)
+        assertTrue(track.needsAutomaticNote("English"))
+        assertFalse(track.copy(automatic = false).needsAutomaticNote("English"))
+    }
+
     @Test
     fun draggingKeepsThePreviewTimeUntilTheFingerIsReleased() {
         val state =

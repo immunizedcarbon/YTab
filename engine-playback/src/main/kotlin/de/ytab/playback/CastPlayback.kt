@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.VolumeProvider
 import android.media.session.MediaController
 import androidx.media3.session.MediaSession
+import de.ytab.cast.QueueStart
 import de.ytab.cast.Receiver
 import de.ytab.youtube.FormatChangedException
 import de.ytab.youtube.Streams
@@ -159,7 +160,7 @@ internal constructor(
         }
     }
 
-    internal fun next(index: Int) {
+    internal fun next(index: Int, start: QueueStart = QueueStart.Play) {
         val item = now.queue.getOrNull(index) ?: return
         val remote = output ?: return
         if (changingItem) return
@@ -177,7 +178,11 @@ internal constructor(
                         ensureActive()
                         check(
                             output === remote &&
-                                controller.replace(it.forCast(selected), selected?.language)
+                                controller.replace(
+                                    it.forCast(selected),
+                                    selected?.language,
+                                    start = start,
+                                )
                         )
                     }
                 val qualities = playback.availableQualities(streams)

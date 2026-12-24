@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.media3.common.*
 import com.google.common.util.concurrent.Futures
 import de.ytab.cast.CastController
+import de.ytab.cast.QueueStart
 import kotlin.math.roundToInt
 
 internal const val REMOTE_VOLUME_STEP = .05f
@@ -89,7 +90,8 @@ internal class RemotePlayer(private val playback: Playback, private val cast: Ca
     override fun handleSetDeviceMuted(muted: Boolean, flags: Int) = command { cast.mute(muted) }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int) = command {
-        if (mediaItemIndex == 1 || seekCommand == Player.COMMAND_SEEK_TO_NEXT) playback.next()
+        if (mediaItemIndex == 1 || seekCommand == Player.COMMAND_SEEK_TO_NEXT)
+            playback.cast.next(0, QueueStart.Keep)
         else playback.seek(positionMs)
     }
 

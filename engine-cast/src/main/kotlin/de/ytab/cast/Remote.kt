@@ -11,6 +11,12 @@ enum class Protocol {
     DLNA,
 }
 
+enum class QueueStart {
+    Play,
+    Pause,
+    Keep,
+}
+
 data class Receiver(
     val name: String,
     val protocol: Protocol,
@@ -77,6 +83,14 @@ internal interface Remote {
 
     fun level(): Float? = null
 }
+
+/** A pause may reach either the controller or the receiver first while the next title loads. */
+internal fun Remote.autoplayForNext(start: QueueStart, playWhenReady: Boolean): Boolean =
+    when (start) {
+        QueueStart.Play -> true
+        QueueStart.Pause -> false
+        QueueStart.Keep -> finished || (playWhenReady && playing() != false)
+    }
 
 /** Protect the local history and Media3's microsecond timestamps from invalid device readings. */
 internal fun receiverPosition(reported: Long, duration: Long, previous: Long): Long {

@@ -151,6 +151,30 @@ class CastTest {
     }
 
     @Test
+    fun skipKeepsPauseEvenWhenControllerAndReceiverUpdatesArriveApart() = runBlocking {
+        val link = FakeReceiver()
+        val google = GoogleCast(link)
+        try {
+            google.load("first", "video/mp4", "", 0)
+            assertTrue(google.autoplayForNext(QueueStart.Keep, playWhenReady = true))
+            assertFalse(google.autoplayForNext(QueueStart.Pause, playWhenReady = true))
+            assertFalse(google.autoplayForNext(QueueStart.Keep, playWhenReady = false))
+            link.notifyMedia(1, "PAUSED")
+            val autoplay = google.autoplayForNext(QueueStart.Keep, playWhenReady = true)
+            google.load("second", "video/mp4", "", 0, autoplay)
+            assertFalse(link.lastLoad.getValue("autoplay").jsonPrimitive.boolean)
+            link.finish(1)
+            assertEquals(false, google.playing())
+            assertTrue(google.connected())
+            assertTrue(google.autoplayForNext(QueueStart.Play, playWhenReady = false))
+            assertTrue(link.commands.isEmpty())
+        } finally {
+            google.release(true)
+        }
+        assertEquals("STOP" to 2, link.commands.single())
+    }
+
+    @Test
     fun queueUsesOneChannelAndIgnoresThePreviousEnd() = runBlocking {
         val link = FakeReceiver()
         val google = GoogleCast(link)
@@ -159,7 +183,8 @@ class CastTest {
             link.finish(1)
             assertTrue(google.finished)
             assertTrue(google.canReplace)
-            google.load("second", "video/mp4", "", 0)
+            val autoplay = google.autoplayForNext(QueueStart.Play, playWhenReady = false)
+            google.load("second", "video/mp4", "", 0, autoplay)
             link.finish(1)
             assertEquals(true, google.playing())
             assertFalse(google.finished)

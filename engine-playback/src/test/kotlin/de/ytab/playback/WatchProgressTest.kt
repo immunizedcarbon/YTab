@@ -121,6 +121,25 @@ class WatchProgressTest {
     }
 
     @Test
+    fun retryBeforeFirstResolutionKeepsTheOriginalStartRequest() = runBlocking {
+        val history = History().apply { row = WatchPosition(video.id, 42_000, video.durationMs) }
+        val progress = WatchProgress(history, this)
+        val result = Streams(video, emptyList(), emptyList(), emptyList(), null, null, emptyList())
+        val initial = NowPlaying(video, Phase.Resolving, wantsPlayback = true)
+        val failure = Recovery().failure(ErrorKind.Network, online = true)
+        val retry = initial.copy(phase = failure)
+        assertEquals(42_000L, result.startPosition(retry) { progress.resume(video.id) })
+        assertEquals(0L, result.startPosition(retry) { null })
+        for (offset in listOf(0L, 15_000L)) {
+            val explicit = initial.copy(position = offset, explicitStart = true)
+            val failed = explicit.copy(phase = failure)
+            assertEquals(offset, result.startPosition(failed) { error("Explicit start") })
+        }
+        val renewal = retry.copy(streams = result, position = 12_000)
+        assertEquals(12_000L, result.startPosition(renewal) { error("Already resolved") })
+    }
+
+    @Test
     fun freshPlayerUsesStoredDurationAndRestartsInTheFinalTwoSeconds() = runBlocking {
         val history = History()
         val progress = WatchProgress(history, this)

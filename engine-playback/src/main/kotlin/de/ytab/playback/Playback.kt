@@ -9,6 +9,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.session.MediaSession
+import de.ytab.cast.QueueStart
 import de.ytab.core.*
 import de.ytab.youtube.PageToken
 import de.ytab.youtube.Streams
@@ -17,9 +18,14 @@ import kotlin.random.Random
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-/** Only explicit offsets make sense relative to a moving live window. */
-internal fun Streams.startPosition(requested: Long?, saved: Long): Long? =
-    if (live) requested else requested ?: saved
+/** Keep the initial request across failed lookups. A replacement source uses the current position. */
+internal suspend fun Streams.startPosition(current: NowPlaying, resume: suspend () -> Long?): Long? =
+    when {
+        current.streams == null && current.explicitStart -> current.position
+        live -> null
+        current.streams != null -> current.position
+        else -> resume() ?: current.position
+    }
 
 /** Check power, metering and temperature at most once per automatic selection. */
 internal inline fun List<Track>.initialPicture(height: Int, mayPreload: () -> Boolean): Track? {
@@ -161,7 +167,7 @@ internal constructor(
     ) {
         val cached = preload.forVideo(video.id)
         reset(video, offset, audioOnly, queue, autoplay)
-        resolve(resume = offset == null, requested = offset, cached = cached)
+        resolve(cached = cached)
     }
 
     private fun reset(
@@ -183,6 +189,7 @@ internal constructor(
                 video,
                 Phase.Resolving,
                 position = offset ?: 0,
+                explicitStart = offset != null,
                 queue = queue,
                 queueLoad = queueLoader.status,
                 duration = video.durationMs,
@@ -209,9 +216,9 @@ internal constructor(
         reset(video, null, audio || background, emptyList(), true, media)
         resolveJob = scope.launch {
             refreshOptions()
-            restorePosition(video)
+            val saved = savedPosition(video)
             ensureActive()
-            current.update { it.copy(phase = Phase.Preparing) }
+            current.update { it.copy(phase = Phase.Preparing, position = saved ?: it.position) }
             configureAudio(reset = true)
             player.setMediaSource(source, now.position)
             player.playWhenReady = startWhenReady
@@ -219,19 +226,13 @@ internal constructor(
         }
     }
 
-    private suspend fun restorePosition(video: Video) {
-        if (!options.watchHistory) return
-        val position = deps.progress.resume(video.id) ?: return
-        currentCoroutineContext().ensureActive()
-        if (options.watchHistory) current.update { it.copy(position = position) }
+    private suspend fun savedPosition(video: Video): Long? {
+        if (!options.watchHistory) return null
+        val position = deps.progress.resume(video.id)
+        return position.takeIf { options.watchHistory }
     }
 
-    private fun resolve(
-        resume: Boolean = false,
-        wait: Long = 0,
-        requested: Long? = null,
-        cached: Streams? = null,
-    ) {
+    private fun resolve(wait: Long = 0, cached: Streams? = null) {
         val video = now.video ?: return
         resolveJob?.cancel()
         resolveJob =
@@ -241,11 +242,11 @@ internal constructor(
                     refreshOptions()
                     val result = cached ?: deps.youtube.resolve(video.id)
                     ensureActive()
-                    if (resume && !result.live) restorePosition(video)
                     val qualities = availableQualities(result)
                     ensureActive()
+                    val at = result.startPosition(now) { savedPosition(video) }
+                    ensureActive()
                     ladder = device.ladder(qualities, manualHeight ?: options.height)
-                    val at = result.startPosition(requested, now.position)
                     current.update {
                         it.copy(
                             video = result.video,
@@ -421,7 +422,7 @@ internal constructor(
 
     fun next(index: Int = 0, autoplay: Boolean = true) {
         val video = now.queue.getOrNull(index) ?: return
-        if (cast.active) cast.next(index)
+        if (cast.active) cast.next(index, if (autoplay) QueueStart.Play else QueueStart.Pause)
         else start(video, queue = now.queue.drop(index + 1), autoplay = autoplay)
     }
 

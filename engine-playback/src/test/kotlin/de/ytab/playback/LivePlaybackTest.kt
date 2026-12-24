@@ -4,6 +4,7 @@ import de.ytab.core.Video
 import de.ytab.youtube.Streams
 import de.ytab.youtube.Subtitle
 import de.ytab.youtube.Track
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -211,7 +212,7 @@ class LivePlaybackTest {
     }
 
     @Test
-    fun liveStartsAtManifestDefaultUnlessExplicitlyRequestedAndCanChangeProtocol() {
+    fun liveStartsAtManifestDefaultUnlessExplicitlyRequestedAndCanChangeProtocol() = runBlocking {
         val stream =
             Streams(
                 Video("abcdefghijk", "Broadcast"),
@@ -223,9 +224,13 @@ class LivePlaybackTest {
                 emptyList(),
                 live = true,
             )
-        assertNull(stream.startPosition(null, 60_000))
-        assertEquals(5000L, stream.startPosition(5000, 60_000))
-        assertEquals(60_000L, stream.copy(live = false).startPosition(null, 60_000))
+        val current = NowPlaying(stream.video, Phase.Resolving)
+        assertNull(stream.startPosition(current) { error("Live cannot resume history") })
+        val requested = current.copy(position = 5000, explicitStart = true)
+        assertEquals(5000L, stream.startPosition(requested) { error("Explicit live offset") })
+        val renewed = requested.copy(streams = stream, position = 60_000)
+        assertNull(stream.startPosition(renewed) { error("New live window") })
+        assertEquals(60_000L, stream.copy(live = false).startPosition(current) { 60_000 })
         assertFalse(stream.useDash(false))
         assertTrue(stream.useDash(true))
         assertTrue(stream.copy(hls = null).useDash(false))

@@ -111,7 +111,12 @@ class CastController(private val app: Context, private val source: DataSource.Fa
     /**
      * Prepare the next relay while the old one is available. Replace only on the same connection.
      */
-    suspend fun replace(streams: Streams, language: String?, at: Long = 0): Boolean =
+    suspend fun replace(
+        streams: Streams,
+        language: String?,
+        at: Long = 0,
+        start: QueueStart = QueueStart.Play,
+    ): Boolean =
         withContext(Dispatchers.IO) {
             val client = remote?.takeIf { it.canReplace } ?: return@withContext false
             val originalGeneration = generation
@@ -133,9 +138,10 @@ class CastController(private val app: Context, private val source: DataSource.Fa
                     monitor?.cancel()
                     try {
                         checkNetwork(device)
-                        load(client, url, server.type, streams, at, true)
+                        val autoplay = client.autoplayForNext(start, active.value)
+                        load(client, url, server.type, streams, at, autoplay)
                         ensureActive()
-                        startTracking(client, streams, at)
+                        startTracking(client, streams, at, autoplay)
                         val old = relay
                         relay = server
                         releaseSafely { old?.close() }
@@ -176,7 +182,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
         client: Remote,
         streams: Streams,
         at: Long,
-        autoplay: Boolean = true,
+        autoplay: Boolean,
     ) {
         val position = client.position().takeIf { it > 0 } ?: at
         if (!client.connected()) throw IOException("Receiver lost during handoff")

@@ -38,6 +38,7 @@ data class NowPlaying(
     val videoAspectRatio: Float = 16f / 9f,
     internal val started: Boolean = false,
     internal val renderedFrame: Boolean = false,
+    internal val explicitStart: Boolean = false,
 ) {
     // Media3 may render a frame while preparing a paused item, or start audio before video.
     val showCover

@@ -8,19 +8,25 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PlaybackStateTest {
+    private val video = Video("abcdefghijk", "Clip")
+    private val audio = Track("", "audio/mp4", "", 0, 0, 0, "de", true, 140, 0, "", "")
+    private val picture = Track("", "video/mp4", "", 0, 720, 30, null, false, 136, 0, "", "")
+    private val streams =
+        Streams(video, listOf(audio), listOf(picture), emptyList(), null, null, emptyList())
+
     @Test
     fun hiddenVideoCanDropItsSeparatePictureWhileKeepingTheVideoAudioPolicy() {
-        val video = Video("abcdefghijk", "Clip")
-        val audio = Track("", "audio/mp4", "", 0, 0, 0, "de", true, 140, 0, "", "")
-        val picture = Track("", "video/mp4", "", 0, 720, 30, null, false, 136, 0, "", "")
-        val streams =
-            Streams(video, listOf(audio), listOf(picture), emptyList(), null, null, emptyList())
         val item = NowPlaying(video, Phase.Playing, streams, audio, picture)
         val skip = Options(skipSilence = true)
         assertTrue(item.disableVideo(visible = false, preferDash = true))
         assertFalse(item.skipSilence(skip))
         assertFalse(item.allowAudioOffload(Options()))
         assertFalse(item.disableVideo(visible = true, preferDash = true))
+
+        val retained = item.copy(audioOnly = true)
+        assertTrue(retained.separateTracks)
+        assertTrue(retained.disableVideo(visible = true, preferDash = true))
+        assertFalse(retained.allowAudioOffload(Options()))
 
         val explicit = item.copy(audioOnly = true, picture = null)
         assertTrue(explicit.disableVideo(visible = true, preferDash = true))
@@ -29,8 +35,19 @@ class PlaybackStateTest {
     }
 
     @Test
+    fun earlyBackgroundRequestCanLeaveAnUnpreparedPictureBehind() {
+        val background =
+            NowPlaying(video, Phase.Buffering, streams, audio, picture, audioOnly = true)
+        assertFalse(background.keepSourceForMode(audioSelected = false))
+        assertTrue(background.keepSourceForMode(audioSelected = true))
+        assertTrue(background.copy(audioOnly = false).keepSourceForMode(audioSelected = true))
+        assertFalse(background.copy(picture = null).keepSourceForMode(audioSelected = true))
+        val live = background.copy(streams = streams.copy(live = true), picture = null)
+        assertTrue(live.keepSourceForMode(audioSelected = false))
+    }
+
+    @Test
     fun hiddenVideoKeepsMuxedStreamsAndFollowsTheActiveLiveProtocol() {
-        val video = Video("abcdefghijk", "Clip")
         val muxed = Track("", "video/mp4", "", 0, 360, 30, null, false, 18, 0, "", "")
         val media = Streams(video, emptyList(), emptyList(), listOf(muxed), null, null, emptyList())
         val file = NowPlaying(video, local = LocalMedia.Video)
@@ -66,8 +83,6 @@ class PlaybackStateTest {
 
     @Test
     fun selectionCannotReopenAnExpiredOrFailedSource() {
-        val video = Video("abcdefghijk", "Example")
-        val streams = Streams(video, emptyList(), emptyList(), emptyList(), null, null, emptyList())
         val current = NowPlaying(video, streams = streams)
         for (phase in
             listOf(
@@ -84,7 +99,6 @@ class PlaybackStateTest {
 
     @Test
     fun castRequiresTheCurrentOnlineVideoAndALiveManifestForBroadcasts() {
-        val video = Video("abcdefghijk", "Clip")
         val media = Streams(video, emptyList(), emptyList(), emptyList(), null, null, emptyList())
         val current = NowPlaying(video, Phase.Paused, streams = media)
         assertSame(media, current.castSource)

@@ -29,7 +29,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withStarted
 import androidx.media3.common.Player
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
@@ -52,8 +54,12 @@ internal fun BoxScope.PlayerPane(
     insets: MiniPlayerInsets,
 ) {
     val raw = now.video ?: return
-    LaunchedEffect(raw.id, now.local, vm.expanded) {
-        if (now.local == null && vm.expanded) vm.loadDetails(raw.id)
+    // Fullscreen controls use the chapter list. PiP and the mini-player have no chapter controls.
+    if (now.local == null && vm.expanded && !pip) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(raw.id, lifecycle) {
+            lifecycle.withStarted { vm.loadDetails(raw.id) }
+        }
     }
     val details = if (now.local == null) vm.metadata(raw.id) else null
     val restricted = now.phase.restricted

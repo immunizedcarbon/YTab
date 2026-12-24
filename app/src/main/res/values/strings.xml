@@ -29,8 +29,11 @@
     <string name="video">Video</string>
     <string name="speed">Speed and pitch</string>
     <string name="silence">Skip silence in audio mode</string>
-    <string name="preload">Preload full audio for background playback</string>
-    <string name="preload_hint">Uses mobile data when away from Wi-Fi</string>
+    <string name="preload">Preload full audio</string>
+    <string name="preload_hint">In audio mode, YTab can cache the whole track for gaps in coverage. This uses data even if you only listen briefly.</string>
+    <string name="preload_off">Off</string>
+    <string name="preload_unmetered">Unmetered networks only</string>
+    <string name="preload_always">Include metered networks</string>
     <string name="theme">Color theme</string>
     <string name="light">Light</string>
     <string name="dark">Dark</string>

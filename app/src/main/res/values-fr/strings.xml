@@ -29,8 +29,11 @@
     <string name="video">Vidéo</string>
     <string name="speed">Vitesse et hauteur du son</string>
     <string name="silence">Ignorer les silences en mode audio</string>
-    <string name="preload">Précharger tout l’audio pour la lecture en arrière-plan</string>
-    <string name="preload_hint">Utilise les données mobiles en l’absence de Wi-Fi</string>
+    <string name="preload">Précharger toute la piste audio</string>
+    <string name="preload_hint">En mode audio, YTab peut mettre toute la piste en cache en cas de perte du réseau. Cela utilise des données même pour une écoute brève.</string>
+    <string name="preload_off">Désactivé</string>
+    <string name="preload_unmetered">Réseaux sans limite de données uniquement</string>
+    <string name="preload_always">Inclure les réseaux avec limite de données</string>
     <string name="theme">Thème de couleurs</string>
     <string name="light">Clair</string>
     <string name="dark">Sombre</string>

@@ -140,6 +140,25 @@ class BackupTest {
     }
 
     @Test
+    fun fullAudioPreloadingDefaultsToUnmeteredAndRoundTripsOnlyInYTab() {
+        val key = "ytab_preload_audio"
+        val defaults = JSONObject()
+        assertEquals(AudioPreload.Unmetered, SettingsCodec.options(defaults).preloadAudio)
+        for (mode in AudioPreload.entries) {
+            val prefs = JSONObject().put(key, mode.key)
+            assertFalse(SettingsCodec.export(prefs, false).has(key))
+            val extra = SettingsCodec.export(prefs, true)
+            val restored = SettingsCodec.merge(defaults, null, extra, false)
+            assertEquals(mode, SettingsCodec.options(restored).preloadAudio)
+        }
+        fun read(value: Any) = SettingsCodec.options(JSONObject().put(key, value)).preloadAudio
+        assertEquals(AudioPreload.Off, read(false))
+        assertEquals(AudioPreload.AllNetworks, read(true))
+        assertEquals(AudioPreload.Unmetered, read("true"))
+        assertEquals(AudioPreload.Unmetered, read("unknown"))
+    }
+
+    @Test
     fun movingGroupsOutOfPreferencesKeepsLocalOptions() {
         val local =
             JSONObject()
@@ -155,7 +174,7 @@ class BackupTest {
         val twice = merge(merge(local))
         assertEquals("light_theme", twice.getString("theme"))
         assertFalse(twice.getBoolean("enable_watch_history"))
-        assertFalse(twice.getBoolean("ytab_preload_audio"))
+        assertEquals(AudioPreload.Off, SettingsCodec.options(twice).preloadAudio)
         assertEquals(1.3, twice.getDouble("playback_pitch_key"), .00001)
         assertFalse(twice.has("ytab_groups"))
     }

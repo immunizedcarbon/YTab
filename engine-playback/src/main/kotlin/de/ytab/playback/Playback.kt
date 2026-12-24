@@ -7,7 +7,6 @@ import androidx.media3.common.*
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.session.MediaSession
 import de.ytab.cast.QueueStart
 import de.ytab.core.*
@@ -37,7 +36,6 @@ internal inline fun List<Track>.initialPicture(height: Int, mayPreload: () -> Bo
 class Playback
 internal constructor(
     val player: ExoPlayer,
-    preloader: DefaultPreloadManager,
     private val deps: PlaybackDependencies,
     private val device: Device,
     private val scope: CoroutineScope,
@@ -59,8 +57,10 @@ internal constructor(
     private val estimator = Throughput()
     private var resolveJob: Job? = null
     private var progressJob: Job? = null
-    private var burst: Job? = null
-    private val preload = QueuePreload(scope, deps.youtube, device, sources, preloader)
+    private val preload =
+        PlaybackPreload(scope, deps.youtube::resolve, deps.cache::preload) { audio ->
+            if (now.audioOnly && now.audio == audio) current.update { it.copy(filled = true) }
+        }
     private var visit: WatchProgress.Visit? = null
     private var options = Options()
     private var ladder = emptyList<Track>()
@@ -78,7 +78,7 @@ internal constructor(
             if (value != now.wantsPlayback) current.update { it.copy(wantsPlayback = value) }
         }
 
-    fun mayPrefetch() = device.mayPreloadVideo()
+    fun mayPrefetch() = device.mayPrefetch()
 
     init {
         player.addListener(this)
@@ -101,7 +101,7 @@ internal constructor(
                 now.streams?.live == true && manualHeight == null && old.height != updated.height
         )
             configureAudio()
-        if (old.preloadAudio && !updated.preloadAudio) burst?.cancel()
+        if (old.preloadAudio != updated.preloadAudio) refreshPreload()
     }
 
     override fun onVolumeChanged(volume: Float) {
@@ -287,9 +287,9 @@ internal constructor(
             when {
                 now.audioOnly -> null
                 automaticChoice != null -> automaticChoice
-                else -> ladder.initialPicture(height, device::mayPreloadVideo)
+                else -> ladder.initialPicture(height, device::mayPrefetch)
             }
-        burst?.cancel()
+        preload.reset()
         current.update {
             it.copy(
                 audio = audio,
@@ -313,23 +313,7 @@ internal constructor(
         if (at == null) player.setMediaSource(source) else player.setMediaSource(source, at)
         player.playWhenReady = startWhenReady
         player.prepare()
-        if (now.audioOnly && audio != null && options.preloadAudio && startWhenReady) {
-            burst = scope.launch {
-                try {
-                    deps.cache.preload(audio)
-                    ensureActive()
-                    if (
-                        audio.length > 0 &&
-                            deps.cache.cache.isCached(audio.cacheKey, 0, audio.length)
-                    )
-                        current.update { it.copy(filled = true) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: java.io.IOException) {
-                    /* Playback can still stream on demand. */
-                }
-            }
-        }
+        refreshPreload()
     }
 
     private fun configureAudio(reset: Boolean = false) {
@@ -416,16 +400,26 @@ internal constructor(
         current.update { it.copy(queue = queue, queueLoad = queueLoader.status) }
         if (cast.active) cast.queueChanged()
         else if (nextChanged) {
-            preload.reset()
-            if (player.isPlaying) preloadNext()
+            if (!now.audioOnly) {
+                preload.reset()
+                refreshPreload()
+            }
             if (waiting) advanceAfterEnd()
         }
     }
 
-    private fun preloadNext() {
-        if (!videoVisible || now.audioOnly || now.local != null || cast.active) return
-        val next = now.queue.firstOrNull() ?: return
-        preload.schedule(next.id) { videoVisible && player.isPlaying }
+    internal fun refreshPreload() {
+        val active =
+            visit != null &&
+                !cast.active &&
+                player.playWhenReady &&
+                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                player.currentMediaItem?.mediaId == now.video?.id &&
+                (now.audioOnly || videoVisible && player.isPlaying && now.queue.isNotEmpty())
+        preload.update(
+            if (active) now.preloadPlan(videoVisible, options.preloadAudio, device.preloadAccess())
+            else null
+        )
     }
 
     fun next(index: Int = 0, autoplay: Boolean = true) {
@@ -469,7 +463,7 @@ internal constructor(
             player.trackSelectionParameters =
                 parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled).build()
         }
-        if (videoVisible && player.isPlaying) preloadNext()
+        refreshPreload()
     }
 
     fun playInBackground() {
@@ -485,10 +479,14 @@ internal constructor(
         if (audio) trail.clear()
         snapshot()
         preload.reset()
-        current.update { it.copy(audioOnly = audio, renderedFrame = false) }
-        if (now.streams?.live == true && player.currentMediaItem != null) {
-            // Media3 can toggle the video renderer while preserving the live timeline.
+        current.update { it.copy(audioOnly = audio, renderedFrame = false, filled = false) }
+        if (
+            player.currentMediaItem != null &&
+                now.keepSourceForMode(player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
+        ) {
+            // Retain the already selected audio decoder, position and buffered samples.
             configureAudio()
+            refreshPreload()
             return
         }
         if (now.canReopenSource) prepare() else configureAudio()
@@ -521,8 +519,8 @@ internal constructor(
             else tracks.manifestChoices(C.TRACK_TYPE_AUDIO).map { it.audio() }
         val captions =
             when {
-                now.audioOnly -> emptyList()
                 !streams.live && streams.subtitles.isNotEmpty() -> now.subtitleChoices
+                now.audioOnly -> emptyList()
                 else -> tracks.manifestChoices(C.TRACK_TYPE_TEXT).map { it.caption() }
             }
         if (audio != now.audioChoices || captions != now.subtitleChoices)
@@ -731,6 +729,7 @@ internal constructor(
                 progressJob = trackProgress()
         }
         if (phase == Phase.Ended) {
+            preload.update(null)
             snapshot()
             save()
             advanceAfterEnd()
@@ -773,7 +772,7 @@ internal constructor(
             snapshot()
             save()
         }
-        if (isPlaying) preloadNext()
+        refreshPreload()
     }
 
     override fun onPositionDiscontinuity(
@@ -794,6 +793,7 @@ internal constructor(
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (visit == null || cast.active) return
         startWhenReady = playWhenReady
+        refreshPreload()
         // A running player will also send onIsPlayingChanged(false) for this pause.
         if (!playWhenReady && !now.playing) {
             snapshot()
@@ -849,7 +849,7 @@ internal constructor(
     }
 
     private fun recover(kind: ErrorKind, windowExpired: Boolean = false) {
-        burst?.cancel()
+        preload.reset()
         val failure = budget.failure(kind, device.online)
         current.update {
             it.copy(
@@ -931,7 +931,6 @@ internal constructor(
         progressJob?.cancel()
         player.skipSilenceEnabled = false
         resolveJob?.cancel()
-        burst?.cancel()
         preload.reset()
     }
 
@@ -952,6 +951,5 @@ internal constructor(
         close()
         player.removeListener(this)
         player.release()
-        preload.release()
     }
 }

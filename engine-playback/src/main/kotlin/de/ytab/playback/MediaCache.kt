@@ -5,11 +5,10 @@ package de.ytab.playback
 import android.content.Context
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.*
 import de.ytab.youtube.Track
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
 
 private data class Segment(val key: String, val start: Long)
@@ -53,7 +52,7 @@ class MediaCache(context: Context, upstream: DataSource.Factory) {
     val cache =
         SimpleCache(
             context.cacheDir.resolve("media"),
-            SegmentedEvictor(1L shl 30),
+            SegmentedEvictor(MEDIA_CACHE_BYTES),
             StandaloneDatabaseProvider(context),
         )
     val factory =
@@ -62,26 +61,27 @@ class MediaCache(context: Context, upstream: DataSource.Factory) {
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    suspend fun preload(track: Track) =
-        withContext(Dispatchers.IO) {
-            if (track.length > (1L shl 30)) return@withContext
-            val writer =
-                CacheWriter(
-                    factory.createDataSourceForDownloading(),
-                    track.dataSpec(),
-                    null,
-                    null,
-                )
-            suspendCancellableCoroutine { continuation ->
-                continuation.invokeOnCancellation { writer.cancel() }
-                try {
-                    writer.cache()
-                    continuation.resume(Unit)
-                } catch (e: Exception) {
-                    continuation.resumeWithException(e)
-                }
+    internal suspend fun preload(track: Track, bytes: Long): Boolean {
+        require(bytes in 1..minOf(track.length, MEDIA_CACHE_BYTES))
+        val job = currentCoroutineContext()
+        // The download reader may wait on a span owned by playback. Interrupt that wait on
+        // cancellation. The player itself always uses the non-blocking factory above.
+        return runInterruptible(Dispatchers.IO) {
+            if (cache.isCached(track.cacheKey, 0, bytes)) return@runInterruptible true
+            val reader = factory.createDataSourceForDownloading()
+            if (bytes <= AUDIO_PREFIX_LIMIT) {
+                // CacheWriter can retry a rejected range with an open-ended request.
+                val range = track.dataSpec().buildUpon().setLength(bytes).build()
+                DataSourceInputStream(reader, range).use { it.readNBytes(bytes.toInt()) }
+            } else {
+                require(bytes == track.length)
+                CacheWriter(reader, track.dataSpec(), null) { _, _, _ -> job.ensureActive() }
+                    .cache()
             }
+            job.ensureActive()
+            cache.isCached(track.cacheKey, 0, bytes)
         }
+    }
 }
 
 internal fun Track.dataSpec(start: Long = 0) =

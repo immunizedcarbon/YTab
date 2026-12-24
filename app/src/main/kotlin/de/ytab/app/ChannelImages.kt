@@ -15,6 +15,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import de.ytab.core.Subscription
 import kotlinx.coroutines.*
@@ -69,10 +72,15 @@ internal class ChannelImages(private val graph: AppContainer) {
 internal fun ChannelAvatar(vm: MainModel, channel: Subscription, size: Dp) {
     var url by remember(channel.id, channel.avatar) { mutableStateOf(channel.avatar) }
     var repair by remember(channel.id, channel.avatar) { mutableStateOf(url.isBlank()) }
-    if (repair)
-        LaunchedEffect(channel.id, channel.avatar) {
-            vm.avatars.resolve(channel.id, url).takeIf { it.isNotBlank() }?.let { url = it }
+    if (repair) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(channel.id, channel.avatar, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.avatars.resolve(channel.id, url).takeIf { it.isNotBlank() }?.let { url = it }
+                repair = false
+            }
         }
+    }
     Box(
         Modifier.size(size)
             .clip(CircleShape)

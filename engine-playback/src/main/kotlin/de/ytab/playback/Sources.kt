@@ -135,7 +135,7 @@ internal class Sources(
                     .build()
             )
 
-    fun track(video: Video, track: Track) =
+    private fun track(video: Video, track: Track) =
         item(video, track.url, track.mimeType).setCustomCacheKey(track.cacheKey).build()
 
     fun create(

@@ -31,10 +31,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.ytab.core.AudioPreload
 import java.text.Collator
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private val AudioPreload.label
+    get() =
+        when (this) {
+            AudioPreload.Off -> R.string.preload_off
+            AudioPreload.Unmetered -> R.string.preload_unmetered
+            AudioPreload.AllNetworks -> R.string.preload_always
+        }
 
 @Composable
 internal fun ChoiceDialog(
@@ -274,13 +283,11 @@ fun SettingsScreen(vm: MainModel) {
                 options.skipSilence,
                 R.string.silence_hint,
             )
-            Preference(
-                vm,
+            SettingRow(
                 Icons.Default.CloudDownload,
                 R.string.preload,
-                "ytab_preload_audio",
-                options.preloadAudio,
-                R.string.preload_hint,
+                stringResource(options.preloadAudio.label),
+                Modifier.clickable { panel = R.string.preload },
             )
             HorizontalDivider()
             Section(R.string.live_preferences)
@@ -373,6 +380,20 @@ fun SettingsScreen(vm: MainModel) {
                             panel = 0
                         }
                     }
+                R.string.preload -> {
+                    Text(
+                        stringResource(R.string.preload_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                    AudioPreload.entries.forEach { mode ->
+                        Choice(stringResource(mode.label), mode == options.preloadAudio) {
+                            vm.setting("ytab_preload_audio", mode.key)
+                            panel = 0
+                        }
+                    }
+                }
                 R.string.quality ->
                     listOf(0, 144, 240, 360, 480, 720, 1080, 1440, 2160).forEach {
                         Choice(

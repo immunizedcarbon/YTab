@@ -88,13 +88,19 @@ data class NowPlaying(
                     else -> false
                 }
 
+    internal val separateTracks
+        get() = streams?.live == false && picture != null && audio != null
+
+    // A background request during initial preparation must not wait for video headers.
+    internal fun keepSourceForMode(audioSelected: Boolean) =
+        streams?.live == true || separateTracks && (!audioOnly || audioSelected)
+
     // Reselecting a video track in a muxed file can seek its shared audio stream, too.
     // Only the merged pair and DASH can stop loading pictures independently.
     internal fun disableVideo(visible: Boolean, preferDash: Boolean): Boolean {
         if (audioOnly) return true
         if (visible || local != null) return false
-        val separate = streams?.live == false && picture != null && audio != null
-        return separate || streams?.useDash(preferDash) == true
+        return separateTracks || streams?.useDash(preferDash) == true
     }
 
     internal fun skipSilence(options: Options) = audioOnly && options.skipSilence
@@ -102,6 +108,7 @@ data class NowPlaying(
     // ExoPlayer owns one source. Changing offload for a future item restarts the active decoder.
     internal fun allowAudioOffload(options: Options) =
         audioOnly &&
+            !separateTracks &&
             !speedHeld &&
             !options.skipSilence &&
             options.speed == 1f &&

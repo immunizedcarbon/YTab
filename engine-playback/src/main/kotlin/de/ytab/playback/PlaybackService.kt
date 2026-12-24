@@ -3,14 +3,18 @@
 package de.ytab.playback
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -53,14 +57,26 @@ class PlaybackService : MediaSessionService() {
     private lateinit var playback: Playback
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(
-                network: Network,
-                caps: android.net.NetworkCapabilities,
-            ) {
-                device.updateNetwork(caps)
-                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-                    scope.launch { playback.networkRestored() }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                scope.launch {
+                    device.updateNetwork(caps)
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                        playback.networkRestored()
+                    playback.refreshPreload()
+                }
             }
+
+            override fun onLost(network: Network) {
+                scope.launch {
+                    device.updateNetwork(null)
+                    playback.refreshPreload()
+                }
+            }
+        }
+
+    private val savings =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = playback.refreshPreload()
         }
 
     override fun onCreate() {
@@ -71,19 +87,13 @@ class PlaybackService : MediaSessionService() {
             }
         )
         device = Device(this)
-        val preload =
-            DefaultPreloadManager.Builder(this) { _: Int ->
-                    DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(3000)
-                }
-                .setDataSourceFactory(dependencies.cache.factory)
+        val player =
+            ExoPlayer.Builder(this)
                 .setRenderersFactory(device.renderers())
                 .setLoadControl(device.loadControl())
-        val player =
-            preload.buildExoPlayer(
-                ExoPlayer.Builder(this)
-                    .setSeekBackIncrementMs(10_000)
-                    .setSeekForwardIncrementMs(10_000)
-            )
+                .setSeekBackIncrementMs(10_000)
+                .setSeekForwardIncrementMs(10_000)
+                .build()
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_NETWORK)
@@ -119,8 +129,7 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
                 .build()
-        playback =
-            Playback(player, preload.build(), dependencies, device, scope, mediaSession, endpoint)
+        playback = Playback(player, dependencies, device, scope, mediaSession, endpoint)
         scope.launch { playback.state.collect(endpoint::update) }
         // Observe all app windows together. PiP remains STARTED and rotation skips a false stop.
         scope.launch {
@@ -130,6 +139,13 @@ class PlaybackService : MediaSessionService() {
         }
         dependencies.session.value = playback
         device.network.registerDefaultNetworkCallback(callback)
+        registerReceiver(
+            savings,
+            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED).apply {
+                addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
+            },
+            RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) =
@@ -137,6 +153,7 @@ class PlaybackService : MediaSessionService() {
         else null
 
     override fun onDestroy() {
+        unregisterReceiver(savings)
         device.network.unregisterNetworkCallback(callback)
         dependencies.session.value = null
         playback.release()

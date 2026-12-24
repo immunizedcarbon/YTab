@@ -52,6 +52,8 @@ internal class ChannelPages(
 
     operator fun get(tab: ChannelTab) = pages[tab] ?: Results(loading = true)
 
+    fun hasRequested(tab: ChannelTab) = tab in pages
+
     fun stop() {
         id = null
         work.values.forEach { it.cancel() }
@@ -87,7 +89,7 @@ internal class ChannelPages(
         val channel = id ?: return
         if (refresh) unavailable = false
         val old = pages[tab] ?: Results()
-        if (work[tab]?.isActive == true || (!refresh && !more && tab in pages)) return
+        if (work[tab]?.isActive == true || (!refresh && !more && hasRequested(tab))) return
         val token = if (more) old.next ?: return else null
         pages[tab] = old.copy(loading = !more, extending = more, failed = false)
         work[tab] = scope.launch {

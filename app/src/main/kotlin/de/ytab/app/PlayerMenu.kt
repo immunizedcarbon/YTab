@@ -61,8 +61,9 @@ internal fun PlayerMenu(
                     audioOnly = now.audioOnly,
                     cached = now.local == null && now.audioOnly && now.filled,
                     audio = now.audioChoices.isNotEmpty(),
-                    subtitles = now.subtitleChoices.isNotEmpty(),
-                    quality = now.picture?.height?.takeIf { now.qualities.isNotEmpty() },
+                    subtitles = !now.audioOnly && now.subtitleChoices.isNotEmpty(),
+                    quality =
+                        now.picture?.height?.takeIf { !now.audioOnly && now.qualities.isNotEmpty() },
                     cast = overlay.remote || vm.castPicker.canCast(now),
                 )
             }

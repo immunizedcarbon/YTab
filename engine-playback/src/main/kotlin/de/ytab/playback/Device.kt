@@ -9,6 +9,7 @@ import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -17,6 +18,7 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import de.ytab.youtube.Track
+import java.util.concurrent.ConcurrentHashMap
 
 internal class Device(private val context: Context) {
     val network = context.getSystemService(ConnectivityManager::class.java)
@@ -27,17 +29,21 @@ internal class Device(private val context: Context) {
             !it.isEncoder && it.isHardwareAccelerated
         }
     }
+    private val decoders = ConcurrentHashMap<String, List<MediaCodecInfo.VideoCapabilities>>()
     private val caps
         get() = network.getNetworkCapabilities(network.activeNetwork)
 
     val online
         get() = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
+    private var currentNetwork = caps
+
     @Volatile
-    var targetSeconds: Int = bufferTarget(caps)
+    var targetSeconds: Int = bufferTarget(currentNetwork)
         private set
 
-    fun updateNetwork(capabilities: NetworkCapabilities) {
+    fun updateNetwork(capabilities: NetworkCapabilities?) {
+        currentNetwork = capabilities
         targetSeconds = bufferTarget(capabilities)
     }
 
@@ -92,44 +98,65 @@ internal class Device(private val context: Context) {
             }
         }
 
-    fun mayPreloadVideo(): Boolean =
-        !memory.isLowRamDevice &&
-            !power.isPowerSaveMode &&
-            !network.isActiveNetworkMetered &&
-            network.restrictBackgroundStatus !=
-                ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED &&
-            !hot()
-
-    fun hot(): Boolean {
-        val headroom = runCatching { power.getThermalHeadroom(0) }.getOrNull()
-        return headroom != null && headroom.isFinite() && headroom >= .85f
+    fun preloadAccess(): PreloadAccess {
+        val active = currentNetwork ?: return PreloadAccess.Blocked
+        if (
+            !active.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                memory.isLowRamDevice ||
+                power.isPowerSaveMode ||
+                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE ||
+                hot()
+        )
+            return PreloadAccess.Blocked
+        if (active.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            return PreloadAccess.Unmetered
+        return if (
+            network.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+        )
+            PreloadAccess.Metered
+        else PreloadAccess.Blocked
     }
+
+    fun mayPrefetch() = preloadAccess() == PreloadAccess.Unmetered
+
+    private var nextSample = 0L
+    private var throttled = false
+
+    // Thermal headroom is rate limited across all callers in the process.
+    fun hot(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now >= nextSample) {
+            val headroom = runCatching { power.getThermalHeadroom(0) }.getOrNull()
+            throttled = headroom != null && headroom.isFinite() && headroom >= .85f
+            nextSample = now + 10_000
+        }
+        return throttled
+    }
+
+    // Android copies codec capabilities on every query. Only dimensions and rate vary by rendition.
+    private fun capabilities(mime: String) =
+        decoders.computeIfAbsent(mime) {
+            codecs.mapNotNull { decoder ->
+                if (mime !in decoder.supportedTypes) return@mapNotNull null
+                runCatching { decoder.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
+            }
+        }
 
     private fun supported(track: Track): Boolean {
         val mime = MimeTypes.getVideoMediaMimeType(track.codecs) ?: return false
         val height = track.height.coerceAtLeast(144)
         val width = track.width.takeIf { it > 0 } ?: ((height * 16 / 9 + 1) and -2)
         val rate = track.fps.coerceAtLeast(24)
-        return codecs.any { decoder ->
-            mime in decoder.supportedTypes &&
-                runCatching {
-                        val caps =
-                            decoder.getCapabilitiesForType(mime).videoCapabilities
-                                ?: return@runCatching false
-                        val points = caps.supportedPerformancePoints
-                        caps.areSizeAndRateSupported(width, height, rate.toDouble()) &&
-                            (points.isNullOrEmpty() ||
-                                points.any {
-                                    it.covers(
-                                        MediaCodecInfo.VideoCapabilities.PerformancePoint(
-                                            width,
-                                            height,
-                                            rate,
-                                        )
-                                    )
-                                })
-                    }
-                    .getOrDefault(false)
+        return capabilities(mime).any { caps ->
+            runCatching {
+                    if (!caps.areSizeAndRateSupported(width, height, rate.toDouble()))
+                        return@runCatching false
+                    val points = caps.supportedPerformancePoints
+                    if (points.isNullOrEmpty()) return@runCatching true
+                    val target = MediaCodecInfo.VideoCapabilities.PerformancePoint(width, height, rate)
+                    points.any { it.covers(target) }
+                }
+                .getOrDefault(false)
         }
     }
 

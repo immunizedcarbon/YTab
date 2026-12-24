@@ -12,6 +12,22 @@ private val key = stringPreferencesKey("newpipe.preferences")
 
 private fun Preferences.json() = JSONObject(this[key] ?: "{}")
 
+enum class AudioPreload(val key: String) {
+    Off("off"),
+    Unmetered("unmetered"),
+    AllNetworks("all");
+
+    companion object {
+        // Preserve the explicit on/off choice in existing installations and exported preferences.
+        internal fun read(value: Any?): AudioPreload? =
+            when (value) {
+                false -> Off
+                true -> AllNetworks
+                else -> entries.find { it.key == value }
+            }
+    }
+}
+
 data class Options(
     val theme: String = "auto_device_theme",
     val speed: Float = 1f,
@@ -19,7 +35,7 @@ data class Options(
     val height: Int = 0,
     val watchHistory: Boolean = true,
     val searchHistory: Boolean = true,
-    val preloadAudio: Boolean = true,
+    val preloadAudio: AudioPreload = AudioPreload.Unmetered,
     val autoPlay: Boolean = false,
     val pitch: Float = 1f,
     val showFormats: Boolean = false,
@@ -58,7 +74,7 @@ internal object SettingsCodec {
         mapOf(
             "playback_speed_key" to 1f,
             "playback_pitch_key" to 1f,
-            "ytab_preload_audio" to true,
+            "ytab_preload_audio" to AudioPreload.Unmetered.key,
             "ytab_autoplay" to false,
             "ytab_show_formats" to false,
             "ytab_grid" to false,
@@ -80,7 +96,7 @@ internal object SettingsCodec {
             prefs.optString("default_resolution").substringBefore('p').toIntOrNull() ?: 0,
             prefs.optBoolean("enable_watch_history", true),
             prefs.optBoolean("enable_search_history", true),
-            prefs.optBoolean("ytab_preload_audio", true),
+            AudioPreload.read(prefs.opt("ytab_preload_audio")) ?: AudioPreload.Unmetered,
             prefs.optBoolean("ytab_autoplay", false),
             prefs
                 .optDouble("playback_pitch_key", 1.0)
@@ -96,6 +112,7 @@ internal object SettingsCodec {
 
     private fun valid(name: String, value: Any?): Any? =
         when (name) {
+            "ytab_preload_audio" -> AudioPreload.read(value)?.key
             "ytab_live_language" ->
                 (value as? String)?.takeIf { it.isEmpty() || it in Locale.getISOLanguages() }
             "ytab_live_country" ->

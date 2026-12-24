@@ -147,6 +147,9 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         private set
 
     fun loadDetails(id: String) {
+        // The queue may have advanced while this window was stopped.
+        val active = session.value?.state?.value ?: return
+        if (!expanded || active.local != null || active.video?.id != id) return
         if (detailId == id && (details != null || detailRequest?.isActive == true)) return
         detailRequest?.cancel()
         detailId = id

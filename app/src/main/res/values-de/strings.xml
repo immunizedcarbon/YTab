@@ -29,8 +29,11 @@
     <string name="video">Video</string>
     <string name="speed">Tempo und Tonhöhe</string>
     <string name="silence">Stille im Audiomodus überspringen</string>
-    <string name="preload">Hintergrundaudio vollständig vorladen</string>
-    <string name="preload_hint">Nutzt unterwegs auch mobile Daten</string>
+    <string name="preload">Tonspur vollständig vorladen</string>
+    <string name="preload_hint">Im Audiomodus kann YTab die ganze Tonspur für Funklöcher zwischenspeichern. Das verbraucht auch dann Daten, wenn du nur kurz zuhörst.</string>
+    <string name="preload_off">Aus</string>
+    <string name="preload_unmetered">Nur in ungetakteten Netzen</string>
+    <string name="preload_always">Auch in getakteten Netzen</string>
     <string name="theme">Farbschema</string>
     <string name="light">Hell</string>
     <string name="dark">Dunkel</string>

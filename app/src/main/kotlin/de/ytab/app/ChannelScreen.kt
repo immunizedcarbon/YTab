@@ -29,7 +29,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import de.ytab.core.Clip
 import de.ytab.youtube.*
@@ -96,15 +99,20 @@ internal fun ChannelScreen(vm: MainModel, screen: Screen) {
             }
     }
     // Give the first swipe a head start on unmetered connections, never walk the entire tab list.
-    LaunchedEffect(info.id, tabs, vm.expanded) {
-        if (vm.expanded || tabs.size < 2) return@LaunchedEffect
-        kotlinx.coroutines.delay(600)
-        if (
-            pager.settledPage == 0 &&
-                !pager.isScrollInProgress &&
-                vm.session.value?.mayPrefetch() == true
-        )
-            channel.load(tabs[1])
+    if (!vm.expanded && tabs.size >= 2 && !channel.hasRequested(tabs[1])) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(info.id, tabs, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                kotlinx.coroutines.delay(600)
+                if (
+                    vm.screen === screen &&
+                        pager.settledPage == 0 &&
+                        !pager.isScrollInProgress &&
+                        vm.session.value?.mayPrefetch() == true
+                )
+                    channel.load(tabs[1])
+            }
+        }
     }
     val header = remember { CollapsingHeader() }
     Column(Modifier.fillMaxSize()) {

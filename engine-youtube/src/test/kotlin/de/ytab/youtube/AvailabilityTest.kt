@@ -244,6 +244,33 @@ class AvailabilityTest {
     }
 
     @Test
+    fun channelShortsDistinguishMemberLabelsFromViewCounts() {
+        val id = "abcdefghijk"
+        val overlay =
+            json(
+                "primaryText" to json("content" to "✪ Example"),
+                "secondaryText" to json("content" to "✪ Members only"),
+            )
+        val item =
+            json(
+                "onTap" to
+                    json("innertubeCommand" to json("reelWatchEndpoint" to json("videoId" to id))),
+                "overlayMetadata" to overlay,
+            )
+        val page = json("contents" to json("shortsLockupViewModel" to item))
+        fun stats() = videos(page, "browse", owner = json("title" to "Channel")).stats.getValue(id)
+
+        val members = VideoStats("", "", membership = true)
+        assertEquals(members, stats())
+        val text = json("content" to "123 views")
+        overlay.put("secondRow", json("metadataParts" to JSONArray().put(json("text" to text))))
+        assertEquals(VideoStats("123 views", ""), stats())
+        text.put("content", "Miembros ✪")
+        assertEquals(members, stats())
+        checkVideoAccess(page)
+    }
+
+    @Test
     fun channelRemovalRequiresConfirmedAlert() {
         fun channel(text: String, type: String = "ERROR") =
             json(

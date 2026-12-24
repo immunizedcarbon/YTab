@@ -198,14 +198,16 @@ private fun short(row: JSONObject?, owner: JSONObject): Pair<Video, VideoStats>?
             .takeIf(YoutubeLinks.videoPattern::matches) ?: return null
     val overlay = row.path("overlayMetadata")
     val title = overlay.path("primaryText").caption().takeIf(String::isNotBlank) ?: return null
-    val views =
+    val label =
         overlay
             .path("secondRow")
             ?.optJSONArray("metadataParts")
             ?.optJSONObject(0)
             .path("text")
             .caption()
-            .ifEmpty { overlay.path("secondaryText").caption() }
+            .ifBlank { overlay.path("secondaryText").caption() }
+    // Shorts can replace the view count with a members-only or early access label.
+    val membership = '✪' in label
     val image = row.path("thumbnailViewModel", "thumbnailViewModel", "image").image(320)
     return Video(
         id,
@@ -213,7 +215,7 @@ private fun short(row: JSONObject?, owner: JSONObject): Pair<Video, VideoStats>?
         owner.str("title"),
         owner.str("externalId"),
         image.ifBlank { thumbnail(id) },
-    ) to VideoStats(views, "")
+    ) to VideoStats(if (membership) "" else label, "", membership = membership)
 }
 
 internal fun lockup(row: JSONObject?, owner: JSONObject?): Pair<Video, VideoStats>? {
@@ -289,13 +291,23 @@ internal fun lockup(row: JSONObject?, owner: JSONObject?): Pair<Video, VideoStat
         )
 }
 
+private val groupedDurationPart = Regex("""[0-9]{1,3}(?:,[0-9]{3}){1,3}""")
+
 private fun duration(label: String): Long {
     if (':' !in label) return 0L
     val fields = label.split(':')
     if (fields.size !in 2..3) return 0L
     val seconds =
-        fields.fold(0L) { total, part ->
-            total * 60 + (part.trim().toIntOrNull()?.takeIf { it >= 0 } ?: return 0L)
+        fields.foldIndexed(0L) { index, total, part ->
+            val value = part.trim()
+            val digits =
+                if (index == 0 && ',' in value && groupedDurationPart.matches(value))
+                    value.replace(",", "")
+                else value
+            if (!digits.all(Char::isDigit)) return 0L
+            val number = digits.toIntOrNull() ?: return 0L
+            if (index > 0 && (digits.length != 2 || number > 59)) return 0L
+            total * 60 + number
         }
     return seconds * 1000
 }

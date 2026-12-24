@@ -19,11 +19,13 @@ internal const val SCHEDULE_FIELDS =
 
 private val announced =
     Regex(
-        """(?:Scheduled for|Premieres|Geplant für|Premiere am|Für den|Programado para el|Estreno el|Prévu le|Diffusion programmée le)\s+(\d{1,2}[./]\d{1,2}[./]\d{4}),?\s+(?:(?:à|a las)\s+)?(\d{1,2}:\d{2})(?:\s+Uhr)?(?:\s+geplant)?""",
+        """(?:Scheduled for|Premieres|Geplant für|Premiere am|Für den|Programado para el|Estreno el|Prévu le|Diffusion programmée le)\s+""" +
+            """(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2}),?\s+""" +
+            """(?:(?:à|a las)\s+)?(\d{1,2}:\d{2})(?:\s+Uhr)?(?:\s+geplant)?""",
         RegexOption.IGNORE_CASE,
     )
 private val dateTime =
-    DateTimeFormatter.ofPattern("d/M/uuuu H:mm", Locale.ROOT)
+    DateTimeFormatter.ofPattern("[d/M/uuuu][uuuu-MM-dd] H:mm", Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT)
 
 internal fun scheduledStart(label: String): Long? {

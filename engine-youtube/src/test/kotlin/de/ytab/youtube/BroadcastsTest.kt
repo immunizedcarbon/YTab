@@ -5,6 +5,7 @@ import java.time.Instant
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import okhttp3.Headers
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -37,6 +38,48 @@ class BroadcastsTest {
         assertEquals(early, scheduledStart("Premiere am 24.12.2026, 11:25 Uhr"))
         assertNull(scheduledStart("Premieres 30/02/2026, 11:25"))
         assertNull(scheduledStart("Streamed 4 days ago"))
+    }
+
+    @Test
+    fun yearFirstScheduleRequiresAnAnnouncementAndAValidUtcTime() {
+        assertEquals(early, scheduledStart("Scheduled for 2026-12-24, 11:25"))
+        assertEquals(
+            Instant.parse("2026-12-24T09:05:00Z").toEpochMilli(),
+            scheduledStart("Premieres 2026-12-24 9:05"),
+        )
+        assertNull(scheduledStart("2026-12-24 9:05"))
+        assertNull(scheduledStart("Scheduled for 2026-02-30 9:05"))
+        assertNull(scheduledStart("Scheduled for 2026-12-24 24:00"))
+        assertNull(scheduledStart("Scheduled for 2026-12-24 9:05 PST"))
+    }
+
+    @Test
+    fun longVideoDurationsAllowGroupingOnlyInTheLeadingField() {
+        val badge = json()
+        val metadata = json("title" to json("content" to "Example"))
+        val overlay =
+            json(
+                "thumbnailBottomOverlayViewModel" to
+                    json("badges" to JSONArray().put(json("thumbnailBadgeViewModel" to badge)))
+            )
+        val item =
+            json(
+                "contentId" to "abcdefghijk",
+                "contentType" to "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata" to json("lockupMetadataViewModel" to metadata),
+                "contentImage" to
+                    json("thumbnailViewModel" to json("overlays" to JSONArray().put(overlay))),
+            )
+        fun duration(label: String): Long {
+            badge.put("text", label)
+            return requireNotNull(lockup(item, null)).first.durationMs
+        }
+
+        assertEquals(4_445_767_000L, duration("1,234:56:07"))
+        assertEquals(4_445_767_000L, duration("1234:56:07"))
+        assertEquals(67_000L, duration("1:07"))
+        for (invalid in listOf("1,23:56:07", "1:2,345:07", "1:60:07", "1:23:60", "LIVE"))
+            assertEquals(0L, duration(invalid), invalid)
     }
 
     @Test

@@ -16,12 +16,15 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 | Play a download | Choose an app to open the file. | Choose **Play** or **Background** right in YTab. |
 | Watch on TV | Send a video to Kodi through the Kore app. | Pick a Google Cast, FCast or DLNA receiver directly in the player. |
 
+**Switching apps.** Go to your home screen while watching a video and YTab keeps the same audio stream playing. Choose **Background** when you want to start with just the audio.
+
 **Offline playback.** Download an interview, watch the first half on the train, then tap **Background** and listen to the rest on your walk home. YTab uses the same file, so you only download it once.
 
 **Casting.** When you disconnect from the TV, YTab waits for you to tap **Play** before resuming on your phone. Use a trusted network for casting, since the Google Cast library doesn’t verify the receiver’s certificate.
 
 ## Browsing YouTube
 
+- **Going back.** Back returns to the previous video in a queue or to a video you opened earlier. Tap the down arrow to minimize the player straight away. The five main tabs share a single home screen.
 - **Subscriptions and live streams.** Refresh **What’s new** for all your subscriptions or just one channel group. Choose a country and language for public streams in the separate **Live** tab. Both lists refresh only when you ask.
 - **Tablet layout.** In landscape, keep the video and its details on the left while you browse comments or related videos on the right.
 - **Comment sorting.** Switch between **Top comments** and **Newest first** when YouTube offers both options.

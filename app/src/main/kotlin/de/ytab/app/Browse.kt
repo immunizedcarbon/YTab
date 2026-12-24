@@ -308,60 +308,12 @@ internal fun VideoRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(
-                    if (trailing == null) 124.dp else 108.dp,
-                    if (trailing == null) 70.dp else 61.dp,
-                )
-                .clip(VideoThumbnailShape)
-                .background(Color.DarkGray)
-        ) {
-            AsyncImage(
-                video.thumbnail.ifBlank {
-                    "https://i.ytimg.com/vi/${video.id}/mqdefault.jpg"
-                },
-                null,
-                Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-            // This can also mean members get early access. Always ask the player on open.
-            if (stats?.membership == true)
-                Row(
-                    Modifier.align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .background(Color.Black.copy(.82f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(11.dp), tint = Color.White)
-                    Text(
-                        stringResource(R.string.membership_badge),
-                        Modifier.padding(start = 3.dp),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            if (stats?.live == true || start != null || video.durationMs > 0)
-                Text(
-                    if (stats?.live == true) stringResource(R.string.live)
-                    else if (start != null) stringResource(R.string.scheduled)
-                    else clock(video.durationMs),
-                    Modifier.align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .background(
-                            if (stats?.live == true) Accent else Color.Black.copy(.8f),
-                            RoundedCornerShape(4.dp),
-                        )
-                        .padding(horizontal = 4.dp),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                )
-            if (stats?.live != true && stats?.scheduledMs == null) WatchBar(vm, clip)
-        }
+        VideoThumbnail(
+            vm,
+            clip,
+            stats,
+            if (trailing == null) Modifier.size(124.dp, 70.dp) else Modifier.size(108.dp, 61.dp),
+        )
         Column(
             Modifier.weight(1f).heightIn(min = 70.dp).padding(start = 6.dp),
             verticalArrangement = Arrangement.SpaceEvenly,
@@ -395,6 +347,94 @@ internal fun VideoRow(
         }
         trailing?.invoke()
         if (menu) VideoMenu(vm, video, removal, openOffline) { menu = false }
+    }
+}
+
+@Composable
+internal fun ShortCard(vm: MainModel, video: Video, stats: VideoStats?) {
+    var menu by remember(video.id) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth()
+            .combinedClickable(
+                onClick = { vm.play(video, portrait = true) },
+                onLongClick = { menu = true },
+                onLongClickLabel = stringResource(R.string.more),
+            )
+            .padding(8.dp)
+    ) {
+        VideoThumbnail(vm, Clip(video), stats, Modifier.fillMaxWidth().aspectRatio(ShortAspect))
+        Text(
+            video.title,
+            Modifier.padding(top = 6.dp),
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val summary = videoSummary(video, stats)
+        if (summary.isNotBlank())
+            Text(
+                summary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        if (menu) VideoMenu(vm, video, null, null) { menu = false }
+    }
+}
+
+@Composable
+private fun VideoThumbnail(vm: MainModel, clip: Clip, stats: VideoStats?, modifier: Modifier) {
+    val video = clip.video
+    val start = stats?.scheduledMs
+    Box(modifier.clip(VideoThumbnailShape).background(Color.DarkGray)) {
+        AsyncImage(
+            video.thumbnail.ifBlank {
+                "https://i.ytimg.com/vi/${video.id}/mqdefault.jpg"
+            },
+            null,
+            Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+        // This can also mean members get early access. Always ask the player on open.
+        if (stats?.membership == true)
+            Row(
+                Modifier.align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(.82f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Lock, null, Modifier.size(11.dp), tint = Color.White)
+                Text(
+                    stringResource(R.string.membership_badge),
+                    Modifier.padding(start = 3.dp),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        if (stats?.live == true || start != null || video.durationMs > 0)
+            Text(
+                if (stats?.live == true) stringResource(R.string.live)
+                else if (start != null) stringResource(R.string.scheduled)
+                else clock(video.durationMs),
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(
+                        if (stats?.live == true) Accent else Color.Black.copy(.8f),
+                        RoundedCornerShape(4.dp),
+                    )
+                    .padding(horizontal = 4.dp),
+                color = Color.White,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+        if (stats?.live != true && stats?.scheduledMs == null) WatchBar(vm, clip)
     }
 }
 

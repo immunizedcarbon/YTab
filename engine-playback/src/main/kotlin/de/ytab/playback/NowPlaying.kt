@@ -40,6 +40,9 @@ data class NowPlaying(
     internal val renderedFrame: Boolean = false,
     internal val explicitStart: Boolean = false,
 ) {
+    val portrait
+        get() = videoAspectRatio < 1f
+
     // Media3 may render a frame while preparing a paused item, or start audio before video.
     val showCover
         get() = audioOnly || !started || !renderedFrame

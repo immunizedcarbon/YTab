@@ -41,6 +41,7 @@ internal constructor(
     private val scope: CoroutineScope,
     mediaSession: MediaSession,
     private val endpoint: QueuePlayer,
+    private val audioRoute: AudioRoute,
 ) : Player.Listener {
     private val sources = Sources(deps.cache.factory, deps.youtube.dataSourceFactory(), deps.files)
     private val current = MutableStateFlow(NowPlaying())
@@ -62,6 +63,7 @@ internal constructor(
             if (now.audioOnly && now.audio == audio) current.update { it.copy(filled = true) }
         }
     private var visit: WatchProgress.Visit? = null
+    private val playbackOptions = PlaybackOptions()
     private var options = Options()
     private var ladder = emptyList<Track>()
     private var requestedAudio: Track? = null
@@ -91,13 +93,24 @@ internal constructor(
         applyOptions(latest)
     }
 
-    private fun applyOptions(updated: Options) {
+    private fun applyOptions(saved: Options) = useOptions(playbackOptions.update(saved))
+
+    fun previewTempo(value: TempoPreview) = useOptions(playbackOptions.listen(value))
+
+    fun finishTempo(value: TempoPreview, committed: Boolean = false) {
+        playbackOptions.finish(value, committed)?.let(::useOptions)
+    }
+
+    private fun useOptions(updated: Options) {
+        if (!scope.isActive) return
         val old = options
         options = updated
         val tempoChanged = old.speed != updated.speed || old.pitch != updated.pitch
         if (tempoChanged) applyTempo()
         if (
-            now.audioOnly && (tempoChanged || old.skipSilence != updated.skipSilence) ||
+            now.audioOnly &&
+                (old.skipSilence != updated.skipSilence ||
+                    now.allowAudioOffload(old) != now.allowAudioOffload(updated)) ||
                 now.streams?.live == true && manualHeight == null && old.height != updated.height
         )
             configureAudio()
@@ -157,11 +170,12 @@ internal constructor(
         queue: List<Video> = emptyList(),
         autoplay: Boolean = true,
         continuation: PageToken? = null,
+        portrait: Boolean = false,
     ) {
         if (audioOnly || !canNavigateVideos) trail.clear()
         else trail.open(now, video, queueLoader.cursor)
         queueLoader.reset(continuation?.let { deps.youtube.playlistPages(it)::next })
-        start(video, offset, audioOnly, queue, autoplay)
+        start(video, offset, audioOnly, queue, autoplay, portrait)
     }
 
     private fun start(
@@ -170,9 +184,10 @@ internal constructor(
         audioOnly: Boolean = now.audioOnly,
         queue: List<Video> = now.queue,
         autoplay: Boolean = true,
+        portrait: Boolean = false,
     ) {
         val cached = preload.forVideo(video.id)
-        reset(video, offset, audioOnly, queue, autoplay)
+        reset(video, offset, audioOnly, queue, autoplay, portrait = portrait)
         resolve(cached = cached)
     }
 
@@ -183,6 +198,7 @@ internal constructor(
         queue: List<Video>,
         autoplay: Boolean,
         local: LocalMedia? = null,
+        portrait: Boolean = false,
     ) {
         VideoId(video.id)
         snapshot()
@@ -196,6 +212,7 @@ internal constructor(
                 Phase.Resolving,
                 position = offset ?: 0,
                 explicitStart = offset != null,
+                videoAspectRatio = if (portrait) 9f / 16f else 16f / 9f,
                 queue = queue,
                 queueLoad = queueLoader.status,
                 duration = video.durationMs,
@@ -228,8 +245,7 @@ internal constructor(
             current.update { it.copy(phase = Phase.Preparing, position = saved ?: it.position) }
             configureAudio(reset = true)
             player.setMediaSource(source, now.position)
-            player.playWhenReady = startWhenReady
-            player.prepare()
+            preparePlayer()
         }
     }
 
@@ -256,7 +272,10 @@ internal constructor(
                     ladder = device.ladder(qualities, manualHeight ?: options.height)
                     current.update {
                         it.copy(
-                            video = result.video,
+                            video =
+                                if (it.portrait && video.thumbnail.isNotBlank())
+                                    result.video.copy(thumbnail = video.thumbnail)
+                                else result.video,
                             streams = result,
                             position = at ?: 0L,
                             duration = result.video.durationMs,
@@ -294,6 +313,10 @@ internal constructor(
             it.copy(
                 audio = audio,
                 picture = video,
+                videoAspectRatio =
+                    if (video != null && video.width > 0 && video.height > 0)
+                        video.width.toFloat() / video.height
+                    else it.videoAspectRatio,
                 subtitle = subtitle,
                 audioChoices = streams.audioChoices(audio),
                 subtitleChoices =
@@ -311,9 +334,15 @@ internal constructor(
         val source =
             sources.create(streams, audio, video, now.audioOnly, now.subtitle, preferLiveDash)
         if (at == null) player.setMediaSource(source) else player.setMediaSource(source, at)
+        preparePlayer()
+        refreshPreload()
+    }
+
+    private fun preparePlayer() {
+        // The resolver or history lookup may finish before a queued device callback arrives.
+        if (startWhenReady) audioRoute.check()
         player.playWhenReady = startWhenReady
         player.prepare()
-        refreshPreload()
     }
 
     private fun configureAudio(reset: Boolean = false) {
@@ -864,7 +893,7 @@ internal constructor(
             if (windowExpired && failure.attempt == 1) {
                 liveClock = LiveClock()
                 player.seekToDefaultPosition()
-                player.prepare()
+                preparePlayer()
                 return
             }
             val backoff =

@@ -16,6 +16,8 @@ import de.ytab.playback.ErrorKind
 import de.ytab.playback.LocalMedia
 import de.ytab.playback.NowPlaying
 import de.ytab.playback.Phase
+import de.ytab.playback.Playback
+import de.ytab.playback.TempoPreview
 import de.ytab.youtube.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -396,12 +398,18 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             play(
                 Video(id, app.getString(R.string.video_link)),
                 offset = link.startMs.takeIf { it > 0 },
+                portrait = link.short,
             )
         else link.playlistId?.let { navigate(Route(Page.PLAYLIST, it, remote = it)) }
         return true
     }
 
-    fun play(video: Video, background: Boolean = false, offset: Long? = null) {
+    fun play(
+        video: Video,
+        background: Boolean = false,
+        offset: Long? = null,
+        portrait: Boolean = false,
+    ) {
         castPicker.close()
         pending?.cancel()
         pending = viewModelScope.launch {
@@ -409,7 +417,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             session
                 .filterNotNull()
                 .first()
-                .open(video, offset, background, queue = emptyList(), autoplay = autoplay)
+                .open(video, offset, background, autoplay = autoplay, portrait = portrait)
             full = false
             expanded = !background
         }
@@ -554,8 +562,17 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         }
     }
 
-    fun setTempo(speed: Float, pitch: Float) = viewModelScope.launch {
-        graph.settings.setTempo(speed, pitch)
+    fun setTempo(value: TempoPreview, player: Playback? = session.value) = viewModelScope.launch {
+        var saved = false
+        try {
+            player?.previewTempo(value)
+            graph.settings.setTempo(value.speed, value.pitch)
+            saved = true
+        } catch (_: java.io.IOException) {
+            message = app.getString(R.string.failed)
+        } finally {
+            player?.finishTempo(value, committed = saved)
+        }
     }
 
     fun setting(name: String, value: Any) = viewModelScope.launch {

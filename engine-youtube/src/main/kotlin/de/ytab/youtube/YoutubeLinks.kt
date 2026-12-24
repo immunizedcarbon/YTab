@@ -8,6 +8,7 @@ data class YoutubeLink(
     val playlistId: String?,
     val startMs: Long,
     val channelId: String? = null,
+    val short: Boolean = false,
 )
 
 object YoutubeLinks {
@@ -61,7 +62,12 @@ object YoutubeLinks {
                 ?: parsed.queryParameter("start")
                 ?: parsed.queryParameter("time_continue")
                 ?: parsed.fragment?.removePrefix("t=")
-        return YoutubeLink(video, playlist, offset?.let(::timestamp) ?: 0L)
+        return YoutubeLink(
+            video,
+            playlist,
+            offset?.let(::timestamp) ?: 0L,
+            short = video != null && path.firstOrNull() == "shorts",
+        )
     }
 
     private fun timestamp(input: String): Long {

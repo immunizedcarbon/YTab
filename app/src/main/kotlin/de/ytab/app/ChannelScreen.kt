@@ -227,6 +227,7 @@ private fun ChannelPage(
     header: CollapsingHeader,
 ) {
     val result = channel[tab]
+    val shorts = tab == ChannelTab.SHORTS
     val empty = result.videos.isEmpty() && result.playlists.isEmpty()
     val all = { scope: LazyGridItemSpanScope -> GridItemSpan(scope.maxLineSpan) }
     PullToRefreshBox(
@@ -237,7 +238,7 @@ private fun ChannelPage(
         // reaches the outer refresh indicator, including during a fling.
         val grid = rememberLazyGridState()
         FadingGrid(
-            GridCells.Adaptive(365.dp),
+            GridCells.Adaptive(if (shorts) 154.dp else 365.dp),
             Modifier.fillMaxSize()
                 .nestedScroll(header)
                 .then(if (result.loading && empty) Modifier.progressSemantics() else Modifier),
@@ -261,8 +262,24 @@ private fun ChannelPage(
                         }
                     }
                 result.loading && empty -> {
-                    items(4) {
+                    items(if (shorts) 6 else 4) {
                         val color = MaterialTheme.colorScheme.onSurface.copy(alpha = .09f)
+                        if (shorts) {
+                            Column(Modifier.padding(8.dp)) {
+                                Spacer(
+                                    Modifier.fillMaxWidth()
+                                        .aspectRatio(ShortAspect)
+                                        .background(color, VideoThumbnailShape)
+                                )
+                                Spacer(
+                                    Modifier.padding(top = 6.dp)
+                                        .fillMaxWidth(.8f)
+                                        .height(14.dp)
+                                        .background(color)
+                                )
+                            }
+                            return@items
+                        }
                         Row(Modifier.padding(12.dp)) {
                             Spacer(
                                 Modifier.size(124.dp, 70.dp).background(color, VideoThumbnailShape)
@@ -340,7 +357,8 @@ private fun ChannelPage(
                                 channel = video.channel.ifBlank { info.name },
                                 channelId = video.channelId.ifBlank { info.id },
                             )
-                        VideoRow(vm, Clip(item), result.stats[video.id]) { vm.play(item) }
+                        if (shorts) ShortCard(vm, item, result.stats[video.id])
+                        else VideoRow(vm, Clip(item), result.stats[video.id]) { vm.play(item) }
                     }
                 }
             }

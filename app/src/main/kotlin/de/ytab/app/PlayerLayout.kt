@@ -15,6 +15,18 @@ import kotlin.math.sqrt
 
 internal val MiniPlayerHeight = 68.dp
 
+internal const val ShortAspect = 9f / 16f
+
+internal fun portraitHeight(width: Dp, height: Dp, landscape: Boolean, tablet: Boolean): Dp {
+    val limit =
+        when {
+            tablet -> height - 190.dp
+            landscape -> height
+            else -> height * .66f
+        }
+    return minOf(width / ShortAspect, limit.coerceAtLeast(0.dp))
+}
+
 internal data class MiniPlayerInsets(val start: Dp = 0.dp, val end: Dp = 0.dp) {
     // The safe arc alone would leave the thumbnail tangent to the physical glass.
     val thumbnailStart

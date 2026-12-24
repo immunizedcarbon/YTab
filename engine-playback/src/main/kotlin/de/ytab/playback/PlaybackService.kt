@@ -7,6 +7,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -55,6 +58,32 @@ class PlaybackService : MediaSessionService() {
     private lateinit var mediaSession: MediaSession
     private lateinit var device: Device
     private lateinit var playback: Playback
+    private lateinit var audio: AudioManager
+    private val route =
+        AudioRoute(
+            routed = {
+                val devices =
+                    try {
+                        audio.getAudioDevicesForAttributes(AudioAttributes.DEFAULT.platformAudioAttributes)
+                    } catch (_: SecurityException) {
+                        // A restricted query must not bypass Media3's noisy-route protection.
+                        emptyList()
+                    }
+                devices.takeIf { it.isNotEmpty() }
+                    ?.filter { isListeningOutput(it.type, it.isSink) }
+                    ?.mapTo(mutableSetOf()) { it.id }
+            },
+            connected = {
+                audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(mutableSetOf()) { it.id }
+            },
+            pause = { if (!playback.cast.active) playback.pauseLocal() },
+        )
+    private val outputs =
+        object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = route.check()
+
+            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = route.check()
+        }
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -129,8 +158,16 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
                 .build()
-        playback = Playback(player, dependencies, device, scope, mediaSession, endpoint)
-        scope.launch { playback.state.collect(endpoint::update) }
+        audio = getSystemService(AudioManager::class.java)
+        // A null handler delivers device changes on the player's main thread.
+        audio.registerAudioDeviceCallback(outputs, null)
+        playback = Playback(player, dependencies, device, scope, mediaSession, endpoint, route)
+        scope.launch {
+            playback.state.collect {
+                route.watch(it.wantsPlayback, playback.cast.active)
+                endpoint.update(it)
+            }
+        }
         // Observe all app windows together. PiP remains STARTED and rotation skips a false stop.
         scope.launch {
             ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collect { state ->
@@ -153,6 +190,8 @@ class PlaybackService : MediaSessionService() {
         else null
 
     override fun onDestroy() {
+        audio.unregisterAudioDeviceCallback(outputs)
+        route.watch(wantsPlayback = false, casting = false)
         unregisterReceiver(savings)
         device.network.unregisterNetworkCallback(callback)
         dependencies.session.value = null

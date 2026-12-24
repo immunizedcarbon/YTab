@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test
 
 class PlayerLayoutTest {
     @Test
+    fun portraitPlayerLeavesSpaceForDetailsAndFitsShortWindows() {
+        val phone = portraitHeight(400.dp, 820.dp, landscape = false, tablet = false)
+        assertTrue(phone > 400.dp && phone < 620.dp)
+        assertEquals(340.dp, portraitHeight(440.dp, 340.dp, landscape = true, tablet = false))
+        assertEquals(510.dp, portraitHeight(700.dp, 700.dp, landscape = true, tablet = true))
+        assertEquals(320.dp, portraitHeight(180.dp, 820.dp, landscape = false, tablet = false))
+    }
+
+    @Test
     fun slowDragUsesDistanceAndQuickFlicksWorkInBothDirections() {
         fun release(mini: Boolean, movedDp: Float, velocityDp: Float, travelDp: Float = 800f): Boolean {
             val fraction = movedDp / travelDp

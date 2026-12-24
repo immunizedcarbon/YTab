@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -94,9 +95,12 @@ internal fun BoxScope.PlayerPane(
     // Keep Android's previous rotation policy, including user lock and reverse landscape.
     // Multi-window, PiP and large displays may have their own orientation policy.
     val rotate = vm.full && !pip && !activity.isInMultiWindowMode
-    DisposableEffect(activity, rotate) {
+    val orientation =
+        if (now.portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    DisposableEffect(activity, rotate, orientation) {
         val previous = activity.requestedOrientation
-        if (rotate) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (rotate) activity.requestedOrientation = orientation
         onDispose { if (rotate) activity.requestedOrientation = previous }
     }
     DisposableEffect(full, mini) {
@@ -159,6 +163,7 @@ internal fun BoxScope.PlayerPane(
         val initialHeight =
             when {
                 full -> maxHeight
+                now.portrait -> portraitHeight(wide, maxHeight, landscape, tablet)
                 tablet -> minOf(wide * 9 / 16, maxHeight - 190.dp)
                 else -> minOf(wide * 9 / 16, maxHeight * .74f)
             }
@@ -214,9 +219,17 @@ internal fun BoxScope.PlayerPane(
                         .background(Color.Black)
                         .then(if (mini) Modifier else drag)
                 ) {
-                    if (!now.audioOnly && !remote) VideoSurface(session.player, now.playing)
-                    if (remote || now.showCover) {
-                        VideoCover(video, now.local != null, now.audioOnly, motion)
+                    val media =
+                        if (now.portrait && !full)
+                            Modifier.aspectRatio(now.videoAspectRatio).clip(VideoThumbnailShape)
+                        else Modifier.fillMaxSize()
+                    Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                        Box(media) {
+                            if (!now.audioOnly && !remote) VideoSurface(session.player, now.playing)
+                            if (remote || now.showCover) {
+                                VideoCover(video, now.local != null, now.audioOnly, motion, now.portrait)
+                            }
+                        }
                     }
                     if (!pip && motion.showControls)
                         key(video.id, remote, now.local) {
@@ -385,6 +398,7 @@ private fun BoxScope.VideoCover(
     local: Boolean,
     audioOnly: Boolean,
     motion: PlayerMotion,
+    portrait: Boolean,
 ) {
     // Keep the surface attached and opaque behind the cover, including on
     // a change of video while the next thumbnail is still loading.
@@ -403,7 +417,7 @@ private fun BoxScope.VideoCover(
             AsyncImage(
                 cover,
                 null,
-                Modifier.aspectRatio(16f / 9f),
+                Modifier.aspectRatio(if (portrait) ShortAspect else 16f / 9f),
                 contentScale = ContentScale.Crop,
                 onError = { if (cover != fallback) failed = true },
             )

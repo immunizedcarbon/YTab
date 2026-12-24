@@ -59,11 +59,14 @@ class YoutubeTest {
             listOf(
                 "youtu.be/$id?t=1h2m3s",
                 "www.youtube.com/watch?v=$id&t=3723",
-                "youtube.com/shorts/$id#t=01:02:03",
                 "https://m.youtube.com/live/$id?start=3723",
             )) {
             assertEquals(YoutubeLink(id, null, 3_723_000), YoutubeLinks.parse(link))
         }
+        assertEquals(
+            YoutubeLink(id, null, 3_723_000, short = true),
+            YoutubeLinks.parse("youtube.com/shorts/$id#t=01:02:03"),
+        )
         assertEquals(
             YoutubeLink(null, "PLabc", 0),
             YoutubeLinks.parse("youtube.com/playlist?list=PLabc"),

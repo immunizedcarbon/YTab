@@ -134,14 +134,8 @@ internal constructor(
             }
         } catch (e: Exception) {
             if (connecting === request) {
+                // The local output may have disconnected during the handoff. Wait for Play.
                 if (active) detach() else controller.disconnect()
-                if (
-                    resume &&
-                        e !is CancellationException &&
-                        deps.session.value === playback &&
-                        now.streams === initial
-                )
-                    local.play()
             }
             throw e
         } finally {

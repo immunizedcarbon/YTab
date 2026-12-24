@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.ytab.playback.NowPlaying
 import de.ytab.playback.Playback
 import de.ytab.playback.SubtitleChoice
+import de.ytab.playback.TempoPreview
 import de.ytab.youtube.Track
 import java.text.NumberFormat
 import java.util.Locale
@@ -183,30 +184,43 @@ internal fun SelectionDialog(
 @Composable
 internal fun TempoDialog(vm: MainModel, close: () -> Unit) {
     val options by vm.options.collectAsStateWithLifecycle()
-    var speed by remember { mutableFloatStateOf(options.speed) }
-    var pitch by remember { mutableFloatStateOf(options.pitch) }
+    val player by vm.session.collectAsStateWithLifecycle()
+    var draft by remember { mutableStateOf(TempoPreview(options.speed, options.pitch)) }
+    val session = player
+    var submitted by remember { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        if (session == null) return@LaunchedEffect
+        var last: TempoPreview? = null
+        try {
+            // Cancel the last audible preview even when dismissed between two slider events.
+            snapshotFlow { draft }.collect { value ->
+                if (!submitted) {
+                    session.previewTempo(value)
+                    last = value
+                }
+            }
+        } finally {
+            if (!submitted) last?.let { session.finishTempo(it) }
+        }
+    }
     ChoiceDialog(
         R.string.speed,
         close,
         footer = {
-            TextButton({
-                speed = 1f
-                pitch = 1f
-            }) {
-                Text(stringResource(R.string.reset))
-            }
+            TextButton({ draft = TempoPreview(1f, 1f) }) { Text(stringResource(R.string.reset)) }
             Spacer(Modifier.weight(1f))
             TextButton({
-                vm.setTempo(speed, pitch)
+                submitted = true
+                vm.setTempo(draft, session)
                 close()
             }) {
                 Text(stringResource(R.string.apply_options))
             }
         },
     ) {
-        Adjustment(R.string.tempo, speed, 5..60) { speed = it }
+        Adjustment(R.string.tempo, draft.speed, 5..60) { draft = TempoPreview(it, draft.pitch) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Adjustment(R.string.pitch, pitch, 10..40) { pitch = it }
+        Adjustment(R.string.pitch, draft.pitch, 10..40) { draft = TempoPreview(draft.speed, it) }
     }
 }
 

@@ -54,7 +54,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun popup() {
-        val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+        val portrait = vm.session.value?.state?.value?.portrait == true
+        val ratio = if (portrait) Rational(9, 16) else Rational(16, 9)
+        val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
         if (runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)) {
             vm.full = false
             vm.expanded = true

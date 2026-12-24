@@ -18,6 +18,7 @@ dependencies {
     api(project(":engine-cast"))
     api(libs.media3.player)
     api(libs.media3.session)
+    implementation(libs.lifecycle.process)
     implementation(libs.media3.dash)
     implementation(libs.media3.hls)
     implementation(libs.media3.muxer)

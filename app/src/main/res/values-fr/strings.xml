@@ -28,7 +28,7 @@
     <string name="audio">Audio</string>
     <string name="video">Vidéo</string>
     <string name="speed">Vitesse et hauteur du son</string>
-    <string name="silence">Ignorer les silences en arrière-plan</string>
+    <string name="silence">Ignorer les silences en mode audio</string>
     <string name="preload">Précharger tout l’audio pour la lecture en arrière-plan</string>
     <string name="preload_hint">Utilise les données mobiles en l’absence de Wi-Fi</string>
     <string name="theme">Thème de couleurs</string>
@@ -49,6 +49,7 @@
     <string name="retry">Réessayer</string>
     <string name="close">Fermer</string>
     <string name="back">Retour</string>
+    <string name="minimize_player">Réduire le lecteur</string>
     <string name="more">Plus d’options</string>
     <string name="menu">Ouvrir le menu</string>
     <string name="clear">Effacer</string>

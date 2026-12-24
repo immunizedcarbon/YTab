@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
@@ -120,6 +122,12 @@ class PlaybackService : MediaSessionService() {
         playback =
             Playback(player, preload.build(), dependencies, device, scope, mediaSession, endpoint)
         scope.launch { playback.state.collect(endpoint::update) }
+        // Observe all app windows together. PiP remains STARTED and rotation skips a false stop.
+        scope.launch {
+            ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collect { state ->
+                playback.setVideoVisible(state.isAtLeast(Lifecycle.State.STARTED))
+            }
+        }
         dependencies.session.value = playback
         device.network.registerDefaultNetworkCallback(callback)
     }

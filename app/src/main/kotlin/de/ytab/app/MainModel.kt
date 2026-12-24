@@ -129,7 +129,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     val results
         get() = resultsFor(screen, current.page)
 
-    // Keep the entry destination and a bounded history, including settled main tabs.
     private val history = mutableStateListOf<Route>()
 
     internal fun resultsFor(owner: Screen, page: Page) =
@@ -192,7 +191,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
 
     private var reload: Job? = null
     private var pending: Job? = null
-    private var restoreVideo = false
     val canBack
         get() = history.isNotEmpty()
 
@@ -222,7 +220,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
                     if (item.video == null && session.value?.state?.value?.video == null) {
                         full = false
                         expanded = false
-                        restoreVideo = false
                         castPicker.close()
                     }
                 }
@@ -249,10 +246,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     fun go(page: Page) = navigate(Route(page))
 
     fun navigate(route: Route, remember: Boolean = true) {
-        if (remember && current != route) {
-            if (history.size == HISTORY_LIMIT) history.removeAt(1)
-            history.add(current)
-        }
+        if (remember) history.recordDeparture(current, route)
         pending?.cancel()
         expanded = false
         full = false
@@ -277,8 +271,13 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     fun back() {
         pending?.cancel()
         when {
-            full -> full = false
-            expanded -> expanded = false
+            full -> {
+                val player = session.value
+                if (app.resources.configuration.smallestScreenWidthDp < 600)
+                    player?.takeUnless { it.cast.active }?.pauseLocal()
+                full = false
+            }
+            expanded -> if (session.value?.previousVideo() != true) expanded = false
             else -> history.removeLastOrNull()?.let { navigate(it, remember = false) }
         }
     }
@@ -402,7 +401,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     fun play(video: Video, background: Boolean = false, offset: Long? = null) {
         castPicker.close()
         pending?.cancel()
-        restoreVideo = false
         pending = viewModelScope.launch {
             val autoplay = background || graph.settings.currentOptions().autoPlay
             session
@@ -416,7 +414,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
 
     fun playPlaylist(background: Boolean) = withPlaylist { initial ->
         castPicker.close()
-        restoreVideo = false
         full = false
         session
             .filterNotNull()
@@ -472,7 +469,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             details = null
             detailsLoading = false
             castPicker.close()
-            restoreVideo = false
             full = false
             player.openDownload(video, uri, media, background)
             expanded = !background
@@ -514,28 +510,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     fun enqueue(video: Video) = viewModelScope.launch {
         val player = session.filterNotNull().first()
         if (player.state.value.video == null) play(video) else player.enqueue(video)
-    }
-
-    fun backgroundIfPlaying() {
-        val player = session.value ?: return
-        val item = player.state.value
-        if (
-            !player.cast.active &&
-                !castPicker.connecting &&
-                !item.audioOnly &&
-                item.video != null &&
-                item.wantsPlayback &&
-                item.phase != Phase.Ended &&
-                item.phase !is Phase.Failed
-        ) {
-            restoreVideo = true
-            player.mode(true)
-        }
-    }
-
-    fun returnFromBackground() {
-        if (restoreVideo && !castPicker.connecting) session.value?.mode(false)
-        restoreVideo = false
     }
 
     fun channel(video: Video) {

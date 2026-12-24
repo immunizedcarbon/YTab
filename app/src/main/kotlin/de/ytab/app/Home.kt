@@ -108,7 +108,8 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
     BackHandler(enabled = vm.canBack && !drawer.isOpen) { vm.back() }
     PredictiveBackHandler(enabled = vm.expanded && !drawer.isOpen) { gesture ->
         try {
-            gesture.collect { backProgress = it.progress }
+            val minimize = !vm.full && session?.hasPreviousVideo != true
+            gesture.collect { if (minimize) backProgress = it.progress }
             vm.back()
         } catch (_: CancellationException) {
             // The player remains attached when the user cancels the gesture.

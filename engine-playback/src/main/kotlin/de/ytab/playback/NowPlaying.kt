@@ -88,6 +88,15 @@ data class NowPlaying(
                     else -> false
                 }
 
+    // Reselecting a video track in a muxed file can seek its shared audio stream, too.
+    // Only the merged pair and DASH can stop loading pictures independently.
+    internal fun disableVideo(visible: Boolean, preferDash: Boolean): Boolean {
+        if (audioOnly) return true
+        if (visible || local != null) return false
+        val separate = streams?.live == false && picture != null && audio != null
+        return separate || streams?.useDash(preferDash) == true
+    }
+
     internal fun skipSilence(options: Options) = audioOnly && options.skipSilence
 
     // ExoPlayer owns one source. Changing offload for a future item restarts the active decoder.

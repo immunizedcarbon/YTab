@@ -108,7 +108,9 @@ internal fun PlayerMenu(
                     )
                 }
             } else {
-                PlayerIcon(Icons.Default.KeyboardArrowDown, R.string.back) { vm.back() }
+                PlayerIcon(Icons.Default.KeyboardArrowDown, R.string.minimize_player) {
+                    vm.expanded = false
+                }
                 if (offline != null) Icon(Icons.Default.OfflinePin, offline, Modifier.size(20.dp))
                 Spacer(Modifier.weight(1f))
             }

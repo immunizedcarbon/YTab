@@ -28,7 +28,7 @@
     <string name="audio">Audio</string>
     <string name="video">Video</string>
     <string name="speed">Speed and pitch</string>
-    <string name="silence">Skip silence in the background</string>
+    <string name="silence">Skip silence in audio mode</string>
     <string name="preload">Preload full audio for background playback</string>
     <string name="preload_hint">Uses mobile data when away from Wi-Fi</string>
     <string name="theme">Color theme</string>
@@ -49,6 +49,7 @@
     <string name="retry">Retry</string>
     <string name="close">Close</string>
     <string name="back">Back</string>
+    <string name="minimize_player">Minimize player</string>
     <string name="more">More options</string>
     <string name="menu">Open menu</string>
     <string name="clear">Clear</string>

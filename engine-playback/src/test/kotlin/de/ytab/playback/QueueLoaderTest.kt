@@ -110,4 +110,31 @@ class QueueLoaderTest {
         assertFalse(loaded.copy(phase = Phase.Paused).canAdvanceAfterEnd)
         assertFalse(loaded.copy(wantsPlayback = false).canAdvanceAfterEnd)
     }
+
+    @Test
+    fun leavingAPlaylistCancelsItsRequestButReturningDoesNotBypassARateLimit() = runBlocking {
+        val session = Session(this, playing)
+        var attempts = 0
+        session.loader.reset {
+            attempts++
+            if (attempts == 1) awaitCancellation()
+            throw RateLimitedException()
+        }
+        val original = session.loader.cursor
+        session.loader.load()
+        yield()
+        assertEquals(QueueLoad.Loading, session.loader.status)
+        session.loader.reset()
+        session.loader.restore(original)
+        assertEquals(QueueLoad.More, session.loader.status)
+        session.loader.load()
+        yield()
+        assertEquals(QueueLoad.Limited, session.loader.status)
+        session.loader.reset()
+        session.loader.restore(original)
+        session.loader.load()
+        yield()
+        assertEquals(2, attempts)
+        assertEquals(QueueLoad.Limited, session.loader.status)
+    }
 }

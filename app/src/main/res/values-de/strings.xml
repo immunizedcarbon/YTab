@@ -28,7 +28,7 @@
     <string name="audio">Audio</string>
     <string name="video">Video</string>
     <string name="speed">Tempo und Tonhöhe</string>
-    <string name="silence">Stille im Hintergrund überspringen</string>
+    <string name="silence">Stille im Audiomodus überspringen</string>
     <string name="preload">Hintergrundaudio vollständig vorladen</string>
     <string name="preload_hint">Nutzt unterwegs auch mobile Daten</string>
     <string name="theme">Farbschema</string>
@@ -49,6 +49,7 @@
     <string name="retry">Erneut versuchen</string>
     <string name="close">Schließen</string>
     <string name="back">Zurück</string>
+    <string name="minimize_player">Player minimieren</string>
     <string name="more">Weitere Optionen</string>
     <string name="menu">Menü öffnen</string>
     <string name="clear">Leeren</string>

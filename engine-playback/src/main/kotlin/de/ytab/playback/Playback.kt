@@ -53,6 +53,7 @@ internal constructor(
         get() = current.value
 
     val cast = CastPlayback(this, deps, scope, mediaSession)
+    private val trail = VideoTrail()
     private val queueLoader = QueueLoader(scope, state, ::updateQueue)
     private val budget = Recovery()
     private val estimator = Throughput()
@@ -66,6 +67,9 @@ internal constructor(
     private var requestedAudio: Track? = null
     private var manualHeight: Int? = null
     private var preferLiveDash = true
+    private var videoVisible = true
+    private val videoDisabled
+        get() = now.disableVideo(videoVisible, preferLiveDash)
     private val liveWindow by lazy(LazyThreadSafetyMode.NONE) { Timeline.Window() }
     private var liveClock = LiveClock()
     private var startWhenReady: Boolean
@@ -154,6 +158,8 @@ internal constructor(
         autoplay: Boolean = true,
         continuation: PageToken? = null,
     ) {
+        if (audioOnly || !canNavigateVideos) trail.clear()
+        else trail.open(now, video, queueLoader.cursor)
         queueLoader.reset(continuation?.let { deps.youtube.playlistPages(it)::next })
         start(video, offset, audioOnly, queue, autoplay)
     }
@@ -212,6 +218,7 @@ internal constructor(
     fun openDownload(video: Video, uri: Uri, media: LocalMedia, background: Boolean) {
         val audio = media == LocalMedia.Audio
         val source = sources.download(video, uri, audio)
+        trail.clear()
         queueLoader.reset()
         reset(video, null, audio || background, emptyList(), true, media)
         resolveJob = scope.launch {
@@ -339,7 +346,7 @@ internal constructor(
                     }
                 }
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, now.subtitle == null || now.audioOnly)
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, now.audioOnly)
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, videoDisabled)
                 // Manifest playback uses Media3 adaptation. Clear its height cap on the next VOD.
                 .setMaxVideoSize(
                     Int.MAX_VALUE,
@@ -358,6 +365,7 @@ internal constructor(
     }
 
     private fun adjust() {
+        if (!videoVisible || !now.renderedFrame) return
         val picture = now.picture ?: return
         if ((manualHeight ?: options.height) != 0 || picture.bitrate <= 0 || ladder.size < 2) return
         val estimate = device.bandwidthEstimate()
@@ -415,20 +423,53 @@ internal constructor(
     }
 
     private fun preloadNext() {
-        if (now.audioOnly || now.local != null || cast.active) return
+        if (!videoVisible || now.audioOnly || now.local != null || cast.active) return
         val next = now.queue.firstOrNull() ?: return
-        preload.schedule(next.id) { player.isPlaying }
+        preload.schedule(next.id) { videoVisible && player.isPlaying }
     }
 
     fun next(index: Int = 0, autoplay: Boolean = true) {
         val video = now.queue.getOrNull(index) ?: return
         if (cast.active) cast.next(index, if (autoplay) QueueStart.Play else QueueStart.Pause)
-        else start(video, queue = now.queue.drop(index + 1), autoplay = autoplay)
+        else {
+            if (canNavigateVideos) trail.advance(now, index)
+            start(video, queue = now.queue.drop(index + 1), autoplay = autoplay)
+        }
+    }
+
+    private val canNavigateVideos
+        get() = !cast.active && now.local == null && !now.audioOnly
+
+    val hasPreviousVideo
+        get() = canNavigateVideos && trail.hasPrevious
+
+    fun previousVideo(): Boolean {
+        if (!hasPreviousVideo) return false
+        val target = trail.previous(now, queueLoader.cursor) ?: return false
+        queueLoader.restore(target.cursor)
+        start(target.video, queue = target.queue, autoplay = target.autoplay)
+        return true
     }
 
     fun pauseLocal() {
         startWhenReady = false
         player.pause()
+    }
+
+    /** Window visibility follows the service across queue advances and pending resolutions. */
+    fun setVideoVisible(visible: Boolean) {
+        if (videoVisible == visible) return
+        videoVisible = visible
+        if (cast.active || now.audioOnly || player.currentMediaItem == null) return
+        // A visibility change must never rebuild the source or change the audio sink.
+        val parameters = player.trackSelectionParameters
+        val disabled = videoDisabled
+        if (disabled != (C.TRACK_TYPE_VIDEO in parameters.disabledTrackTypes)) {
+            if (disabled) current.update { it.copy(renderedFrame = false) }
+            player.trackSelectionParameters =
+                parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled).build()
+        }
+        if (videoVisible && player.isPlaying) preloadNext()
     }
 
     fun playInBackground() {
@@ -441,6 +482,7 @@ internal constructor(
 
     fun mode(audio: Boolean) {
         if (cast.active || now.audioOnly == audio || now.local == LocalMedia.Audio) return
+        if (audio) trail.clear()
         snapshot()
         preload.reset()
         current.update { it.copy(audioOnly = audio, renderedFrame = false) }
@@ -563,6 +605,7 @@ internal constructor(
 
     /** Stop local fetching once the receiver confirms LOAD. No second decoder during casting. */
     internal fun beginRemote(streams: Streams) {
+        trail.clear()
         cancelWork()
         player.pause()
         player.stop()
@@ -707,7 +750,7 @@ internal constructor(
 
     private fun hasLocalVideo(): Boolean {
         val id = now.video?.id ?: return false
-        return !cast.active && !now.audioOnly && player.currentMediaItem?.mediaId == id
+        return !cast.active && !videoDisabled && player.currentMediaItem?.mediaId == id
     }
 
     override fun onRenderedFirstFrame() {
@@ -788,7 +831,7 @@ internal constructor(
                     error.errorCode in 2000..2999 -> ErrorKind.Network
                     else -> ErrorKind.Source
                 }
-        if (cause == ErrorKind.Decoder && now.picture != null)
+        if (cause == ErrorKind.Decoder && !videoDisabled && now.picture != null)
             manualHeight = (now.picture!!.height - 1).coerceAtLeast(144)
         val streams = now.streams
         val windowExpired =
@@ -893,6 +936,7 @@ internal constructor(
     }
 
     fun close() {
+        trail.clear()
         queueLoader.reset()
         snapshot()
         cast.detach()

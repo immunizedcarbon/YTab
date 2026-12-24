@@ -28,7 +28,7 @@
     <string name="audio">Audio</string>
     <string name="video">Vídeo</string>
     <string name="speed">Velocidad y tono</string>
-    <string name="silence">Omitir silencios en segundo plano</string>
+    <string name="silence">Omitir silencios en modo de audio</string>
     <string name="preload">Precargar todo el audio para reproducirlo en segundo plano</string>
     <string name="preload_hint">Usa datos móviles si no hay conexión Wi-Fi</string>
     <string name="theme">Tema de color</string>
@@ -49,6 +49,7 @@
     <string name="retry">Reintentar</string>
     <string name="close">Cerrar</string>
     <string name="back">Atrás</string>
+    <string name="minimize_player">Minimizar el reproductor</string>
     <string name="more">Más opciones</string>
     <string name="menu">Abrir menú</string>
     <string name="clear">Borrar</string>

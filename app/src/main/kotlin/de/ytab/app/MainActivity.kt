@@ -76,16 +76,6 @@ class MainActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
         vm.castPicker.volumeKey(event) || super.onKeyUp(keyCode, event)
 
-    override fun onStop() {
-        if (!isChangingConfigurations && !pip) vm.backgroundIfPlaying()
-        super.onStop()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        vm.returnFromBackground()
-    }
-
     override fun onDestroy() {
         MediaController.releaseFuture(connection)
         super.onDestroy()

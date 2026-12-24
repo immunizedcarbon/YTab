@@ -44,6 +44,15 @@ data class Route(
 
 internal const val HISTORY_LIMIT = 12
 
+// The main tabs share a single destination. Only pages opened on top of it push a route.
+internal fun MutableList<Route>.recordDeparture(current: Route, target: Route) {
+    if (target.page.isRoot) clear()
+    else if (current != target) {
+        if (size == HISTORY_LIMIT) removeAt(1)
+        add(current)
+    }
+}
+
 // Restore only self-contained pages. A route key may be a search, a private group or an online ID.
 private val standalonePages =
     setOf(
@@ -68,6 +77,7 @@ internal fun navigationState(
         val pages = ArrayList<String>()
         for (route in history + current) {
             val page = route.page
+            if (page.isRoot) pages.clear()
             if (page.restorable && pages.lastOrNull() != page.name) pages.add(page.name)
         }
         if (current.page == Page.SEARCH) {
@@ -90,4 +100,5 @@ internal fun Bundle.restoredPages(): List<Page> =
         .mapNotNull { name ->
             Page.entries.find { it.name == name && (it.restorable || it == Page.SEARCH) }
         }
+        .let { it.drop(it.indexOfLast(Page::isRoot).coerceAtLeast(0)) }
         .ifEmpty { listOf(Page.LIVE) }

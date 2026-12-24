@@ -1,5 +1,6 @@
 package de.ytab.playback
 
+import de.ytab.core.Options
 import de.ytab.core.Video
 import de.ytab.youtube.Streams
 import de.ytab.youtube.Track
@@ -7,6 +8,42 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PlaybackStateTest {
+    @Test
+    fun hiddenVideoCanDropItsSeparatePictureWhileKeepingTheVideoAudioPolicy() {
+        val video = Video("abcdefghijk", "Clip")
+        val audio = Track("", "audio/mp4", "", 0, 0, 0, "de", true, 140, 0, "", "")
+        val picture = Track("", "video/mp4", "", 0, 720, 30, null, false, 136, 0, "", "")
+        val streams =
+            Streams(video, listOf(audio), listOf(picture), emptyList(), null, null, emptyList())
+        val item = NowPlaying(video, Phase.Playing, streams, audio, picture)
+        val skip = Options(skipSilence = true)
+        assertTrue(item.disableVideo(visible = false, preferDash = true))
+        assertFalse(item.skipSilence(skip))
+        assertFalse(item.allowAudioOffload(Options()))
+        assertFalse(item.disableVideo(visible = true, preferDash = true))
+
+        val explicit = item.copy(audioOnly = true, picture = null)
+        assertTrue(explicit.disableVideo(visible = true, preferDash = true))
+        assertTrue(explicit.skipSilence(skip))
+        assertTrue(explicit.allowAudioOffload(Options()))
+    }
+
+    @Test
+    fun hiddenVideoKeepsMuxedStreamsAndFollowsTheActiveLiveProtocol() {
+        val video = Video("abcdefghijk", "Clip")
+        val muxed = Track("", "video/mp4", "", 0, 360, 30, null, false, 18, 0, "", "")
+        val media = Streams(video, emptyList(), emptyList(), listOf(muxed), null, null, emptyList())
+        val file = NowPlaying(video, local = LocalMedia.Video)
+        val online = NowPlaying(video, streams = media)
+        assertFalse(file.disableVideo(visible = false, preferDash = true))
+        assertFalse(online.disableVideo(visible = false, preferDash = true))
+        val live = media.copy(muxed = emptyList(), dash = "dash", hls = "hls", live = true)
+        val broadcast = online.copy(streams = live)
+        assertTrue(broadcast.disableVideo(visible = false, preferDash = true))
+        assertFalse(broadcast.disableVideo(visible = false, preferDash = false))
+        assertFalse(broadcast.disableVideo(visible = true, preferDash = true))
+    }
+
     @Test
     fun automaticSelectionSamplesDeviceOnceEvenWhenSkippingSeveralQualities() {
         val levels =

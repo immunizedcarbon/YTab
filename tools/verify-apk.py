@@ -50,6 +50,14 @@ for v,path in paths.items():
     if v == "v37":
         require("domainEncryption" in xml and 'mode="enabled"' in xml, "ECH")
 with zipfile.ZipFile(apk) as archive:
+    source = archive.read("assets/about/source.txt").decode()
+    pinned = re.fullmatch(r"https://github\.com/[^/]+/[^/]+/tree/([0-9a-f]{40})/?", source)
+    if pinned:
+        # Compare the public source link with the revision recorded independently by AGP.
+        vcs = "META-INF/version-control-info.textproto"
+        require(vcs in archive.namelist(), "missing build revision")
+        revisions = re.findall(r'^\s*revision: "([0-9a-f]{40})"', archive.read(vcs).decode(), re.M)
+        require(revisions == [pinned[1]], "source link differs from build revision")
     require(not any(re.search(r"(?:\.p12|\.jks|\.zip|/password|/newpipe\.db)$", name, re.I) for name in archive.namelist()), "private input")
     require("assets/dexopt/baseline.prof" in archive.namelist(), "baseline profile")
     libs = [item for item in archive.infolist() if item.filename.endswith(".so")]

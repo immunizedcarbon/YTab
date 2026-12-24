@@ -4,6 +4,8 @@ YTab is an independent, YouTube-only fork of [NewPipe](https://github.com/TeamNe
 
 **[Download the latest release](https://github.com/immunizedcarbon/YTab/releases/latest)** · Android 15 or later · 64-bit ARM · English, German, French and Spanish
 
+To update, open the APK and choose **Update**. Your library and settings stay on the device. In a GitHub release build, **About YTab → Source code** opens the exact commit used to build that APK.
+
 ## What’s different from NewPipe?
 
 [NewPipe](https://newpipe.net/) brings YouTube, PeerTube, SoundCloud and other services together. If you use NewPipe for YouTube, you’ll find the familiar layout, local subscriptions, playlists and background playback here too. Neither app requires you to sign in.

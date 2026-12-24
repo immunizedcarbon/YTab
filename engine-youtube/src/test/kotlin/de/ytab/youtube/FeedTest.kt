@@ -286,6 +286,54 @@ class FeedTest {
     }
 
     @Test
+    fun scheduleRateLimitPreservesVerifiedUploadsAndOnlyRetriesEventsOnNextSwipe() = runBlocking {
+        var uploads = 0
+        var schedules = 0
+        val clip = "abcdefghijk"
+        val event = de.ytab.core.Video("zyxwvutsrqp", "Event", channelId = first)
+        val previous =
+            VideoPage(
+                listOf(event),
+                stats = mapOf(event.id to VideoStats("", "", scheduledMs = 123L)),
+            )
+        val feed =
+            Feed(
+                request = {
+                    uploads++
+                    val reply = rss(clip)
+                    reply.copy(
+                        text =
+                            reply.text.replace(
+                                "<entry>",
+                                "<yt:channelId>$first</yt:channelId><title>Channel</title><entry>",
+                            )
+                    )
+                },
+                fallback = { error("Unexpected fallback") },
+                clock = { 0L },
+                broadcasts = {
+                    if (++schedules == 1) throw RateLimitedException()
+                    VideoPage(emptyList())
+                },
+            )
+        val ids = listOf(first)
+        val limited = feed.updates(ids, force = true, previous = previous).last()
+        assertTrue(limited.done && limited.rateLimited)
+        assertEquals(1, limited.checked)
+        assertEquals(0, limited.failed)
+        assertEquals(setOf(first), limited.refreshed)
+        assertEquals(mapOf(first to "Channel"), limited.channelNames)
+        assertEquals(listOf(event.id, clip), limited.page.videos.map { it.id })
+        assertEquals(1, schedules)
+
+        val next = feed.updates(ids, force = true).last()
+        assertFalse(next.rateLimited)
+        assertEquals(clip, next.page.videos.single().id)
+        assertEquals(2, schedules)
+        assertEquals(1, uploads)
+    }
+
+    @Test
     fun rateLimitCancelsTheRoundWithoutBurstOrFallback() = runBlocking {
         var started = 0
         val feed =

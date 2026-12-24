@@ -54,7 +54,21 @@ internal class Feed(
         val page: VideoPage = uploads,
     )
 
-    private class Work(val id: String, val old: Cached?, val previous: VideoPage?)
+    private class Work(
+        val id: String,
+        val old: Cached?,
+        val previous: VideoPage?,
+        val reuseUploads: Boolean = false,
+    ) {
+        fun withSchedule(response: Cached, events: VideoPage?): Cached {
+            // A saved schedule can still be displayed, but only a successful check is fresh.
+            val visible = events ?: old?.schedule ?: previous?.savedBroadcasts() ?: return response
+            return response.copy(page = response.uploads.withBroadcasts(visible), schedule = events)
+        }
+    }
+
+    private class ScheduleLimit(val id: String, val result: Cached, cause: RateLimitedException) :
+        IOException(cause)
 
     private val cache = LinkedHashMap<String, Cached>(64, 0.75f, true)
     private val rounds = Mutex()
@@ -106,10 +120,9 @@ internal class Feed(
                             val reuse =
                                 if (force) old.forced && age < 10_000_000_000L
                                 else age < 120_000_000_000L
-                            if (
-                                reuse &&
-                                    (!includeEvents || broadcasts == null || old.schedule != null)
-                            ) {
+                            if (reuse) {
+                                if (includeEvents && broadcasts != null && old.schedule == null)
+                                    return@mapNotNull Work(id, old, pages[id], reuseUploads = true)
                                 refreshed += id
                                 old.uploads.originalChannelName?.let { names[id] = it }
                                 return@mapNotNull null
@@ -173,7 +186,9 @@ internal class Feed(
                                     delay(if (broadcasts != null && includeEvents) 250 else 125)
                                 pending[index++]
                             }
-                            val response = withTimeoutOrNull(12_000) { channel(work, force) }
+                            val response =
+                                if (work.reuseUploads) work.old
+                                else withTimeoutOrNull(12_000) { channel(work, force) }
                             val result =
                                 if (response != null && broadcasts != null && includeEvents) {
                                     val events =
@@ -182,22 +197,15 @@ internal class Feed(
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: RateLimitedException) {
-                                            throw e
+                                            throw ScheduleLimit(
+                                                work.id,
+                                                work.withSchedule(response, null),
+                                                e,
+                                            )
                                         } catch (_: Exception) {
                                             null
                                         }
-                                    // A missing schedule must never discard a successful RSS
-                                    // response.
-                                    val schedule =
-                                        events
-                                            ?: work.old?.schedule
-                                            ?: work.previous?.savedBroadcasts()
-                                    if (schedule == null) response
-                                    else
-                                        response.copy(
-                                            page = response.uploads.withBroadcasts(schedule),
-                                            schedule = schedule,
-                                        )
+                                    work.withSchedule(response, events)
                                 } else response
 
                             emit(work.id to result)
@@ -209,6 +217,10 @@ internal class Feed(
                 .catch { e ->
                     // merge cancels the remaining workers before forwarding a terminal error.
                     when (e) {
+                        is ScheduleLimit -> {
+                            limited = true
+                            emit(e.id to e.result)
+                        }
                         is RateLimitedException -> limited = true
                         is java.net.UnknownHostException,
                         is java.net.NoRouteToHostException -> {
@@ -228,7 +240,7 @@ internal class Feed(
                     }
                     val now = clock()
                     if (
-                        checked < channels.size &&
+                        !limited && checked < channels.size &&
                             (visibleChannels == 0 && dirty || now - lastUpdate >= 400_000_000L)
                     ) {
                         emit(snapshot(false, now))

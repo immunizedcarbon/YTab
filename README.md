@@ -24,6 +24,8 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 
 **Headphones.** YTab also checks for a disconnected headset while a track is loading. If a cast connection fails, press **Play** to resume locally.
 
+**Browse while listening.** Start a talk in **Background**, then open another video to read its comments or description. Your audio and queue keep going. Tap **Play** or **Background** on the new page when you want to switch. **Back** takes you to the list.
+
 **Listening on the go.** Choose **Background** to start with just the audio when a separate track is available. By default, YTab only tries to cache the whole track on unmetered connections. You can change this under **Settings → Playback → Preload full audio**. Use **Download** if you need a copy for later.
 
 **Offline playback.** Download an interview, watch the first half on the train, then tap **Background** and listen to the rest on your walk home. YTab uses the same file, so you only download it once.
@@ -32,6 +34,7 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 
 ## Browsing YouTube
 
+- **Channel shortcuts.** Share a channel or open it in a browser from the channel header. If the YouTube app is available, you can open the channel there too.
 - **Going back.** Back returns to the previous video in a queue or to a video you opened earlier. Tap the down arrow to minimize the player straight away. The five main tabs share a single home screen.
 - **Subscriptions and live streams.** Refresh **What’s new** for all your subscriptions or just one channel group. Choose a country and language for public streams in the separate **Live** tab. Both lists refresh only when you ask.
 - **Tablet layout.** In landscape, keep the video and its details on the left while you browse comments or related videos on the right.

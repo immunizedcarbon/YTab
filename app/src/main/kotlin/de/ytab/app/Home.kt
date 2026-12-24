@@ -100,6 +100,7 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
     val now by vm.playing.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     vm.progress.Observe(vm, now)
+    val shown = vm.preview?.page ?: now
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -108,7 +109,7 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
     BackHandler(enabled = vm.canBack && !drawer.isOpen) { vm.back() }
     PredictiveBackHandler(enabled = vm.expanded && !drawer.isOpen) { gesture ->
         try {
-            val minimize = !vm.full && session?.hasPreviousVideo != true
+            val minimize = !vm.full && (vm.preview != null || session?.hasPreviousVideo != true)
             gesture.collect { if (minimize) backProgress = it.progress }
             vm.back()
         } catch (_: CancellationException) {
@@ -213,7 +214,7 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
                     modifier =
                         Modifier.fillMaxSize()
                             .then(
-                                if (vm.expanded && now.video != null)
+                                if (vm.expanded && shown.video != null)
                                     Modifier.clearAndSetSemantics {}
                                 else Modifier
                             )
@@ -263,7 +264,7 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
                     }
                 }
             }
-            if (session != null && now.video != null) {
+            if (session != null && shown.video != null) {
                 // Only a freshly opened player needs an entrance. Never crossfade two video
                 // surfaces or restart this animation on a queue change, rotation or PiP switch.
                 val entry = remember {
@@ -299,7 +300,7 @@ fun Home(vm: MainModel, pip: Boolean, popup: () -> Unit) {
     vm.removeSaved?.let { RemoveBookmark(vm, it) }
     vm.downloadId?.let { id -> key(id) { DownloadDialog(vm, id) } }
     if (vm.castPicker.visible) {
-        if (vm.castPicker.valid(now)) CastPicker(vm, now)
+        if (vm.castPicker.valid(shown)) CastPicker(vm, shown)
         else LaunchedEffect(Unit) { vm.castPicker.close() }
     }
 }
@@ -409,19 +410,6 @@ private fun Header(vm: MainModel, owner: Screen, pager: PagerState?, menu: () ->
                     Box {
                         Action(Icons.Default.MoreVert, R.string.more) { overflow = true }
                         DropdownMenu(overflow, { overflow = false }) {
-                            if (page == Page.CHANNEL) {
-                                ChannelLinkActions(vm, route.key, { overflow = false }) {
-                                    icon,
-                                    label,
-                                    action ->
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(label)) },
-                                        leadingIcon = { Icon(icon, null) },
-                                        onClick = action,
-                                    )
-                                }
-                                HorizontalDivider()
-                            }
                             if (page == Page.PLAYLIST && route.remote.isEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.rename_list)) },

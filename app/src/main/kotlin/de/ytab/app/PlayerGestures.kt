@@ -10,12 +10,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
 import de.ytab.playback.Playback
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.delay
+
+/** Return the vertical motion beyond touch slop, or null while the controls may own the drag. */
+internal fun playerDragStart(distance: Offset, slop: Float, mini: Boolean): Float? {
+    if (mini) {
+        // Claim both axes on the mini bar so a diagonal swipe cannot open the drawer.
+        val length = distance.getDistance()
+        return if (length <= slop) null else distance.y * (1f - slop / length)
+    }
+    // Reserve seeking for clearly horizontal strokes. Recheck if the finger turns down later.
+    val vertical = abs(distance.y)
+    if (vertical <= slop || abs(distance.x) > 2f * vertical) return null
+    return distance.y - sign(distance.y) * slop
+}
 
 /** A cancelled drag always settles back to the last committed player state. */
 internal fun Modifier.playerDrag(
@@ -25,33 +42,48 @@ internal fun Modifier.playerDrag(
     expand: (Boolean) -> Unit,
 ) = pointerInput(motion, mini, travel) {
     val tracker = VelocityTracker()
-    var distance = Offset.Zero
-    try {
-        detectDragGestures(
-            // Claim both axes on the mini bar so a diagonal swipe cannot open the drawer.
-            orientationLock = if (mini) null else Orientation.Vertical,
-            onDragStart = { down, change, overSlop ->
+    awaitEachGesture {
+        // Intercept before the native SeekBar and the horizontal detector, including on release.
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        tracker.resetTracking()
+        tracker.addPosition(down.uptimeMillis, Offset.Zero)
+        var distance = Offset.Zero
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull()
+                if (change == null || change.id != down.id) {
+                    // A second finger cancels the gesture, including any pending seek.
+                    event.changes.forEach { it.consume() }
+                    while (currentEvent.changes.any { it.pressed })
+                        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    break
+                }
+                if (change.isConsumed) break
+                // Track deltas because the surface itself moves under the finger.
+                val delta = change.positionChange()
+                distance += delta
+                tracker.addPosition(change.uptimeMillis, distance)
+                val dy =
+                    if (motion.dragging) delta.y
+                    else playerDragStart(distance, viewConfiguration.touchSlop, mini)
+                if (dy == null) {
+                    if (!change.pressed) break
+                    continue
+                }
+                change.consume()
                 motion.dragging = true
-                tracker.resetTracking()
-                tracker.addPosition(down.uptimeMillis, Offset.Zero)
-                distance = change.position - down.position - overSlop
-            },
-            onDragCancel = { motion.dragging = false },
-            onDragEnd = { up ->
-                tracker.addPosition(up.uptimeMillis, distance)
-                val velocity = tracker.calculateVelocity().y
-                motion.dragging = false
-                expand(motion.expandedOnRelease(mini, travel / density, velocity / density))
-            },
-        ) { change, delta ->
-            // Track finger deltas, since the surface itself moves under the finger.
-            distance += delta
-            tracker.addPosition(change.uptimeMillis, distance)
-            motion.progress = (motion.progress + delta.y / travel).coerceIn(0f, 1f)
+                motion.progress = (motion.progress + dy / travel).coerceIn(0f, 1f)
+                if (!change.pressed) {
+                    val velocity = tracker.calculateVelocity().y
+                    expand(motion.expandedOnRelease(mini, travel / density, velocity / density))
+                    break
+                }
+            }
+        } finally {
+            // A resize or a change of mode can dispose the pointer handler mid-gesture.
+            motion.dragging = false
         }
-    } finally {
-        // A resize or a change of mode can dispose the pointer handler mid-gesture.
-        motion.dragging = false
     }
 }
 

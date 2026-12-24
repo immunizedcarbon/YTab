@@ -51,7 +51,8 @@ internal data class ShareTarget(val id: String, val seconds: Long) {
 
 internal fun shareVideo(context: Context, vm: MainModel, now: NowPlaying) {
     val video = now.video ?: return
-    val session = vm.session.value?.takeIf { it.state.value.video?.id == video.id }
+    val session =
+        vm.session.value?.takeIf { vm.preview?.page !== now && it.state.value.video?.id == video.id }
     val position =
         when {
             now.streams?.live == true -> 0L
@@ -420,6 +421,7 @@ private fun VideoActions(
         val scaledWidth = maxWidth.value / fontScale
         val wrap = scaledWidth < 317f
         val restricted = now.phase.restricted
+        val preview = vm.preview?.takeIf { it.page === now }
         val youtube = (expanded || restricted) && canOpenYoutube(video.id)
         val links: @Composable RowScope.() -> Unit = {
             DetailAction(Icons.Default.Share, R.string.share) { shareVideo(context, vm, now) }
@@ -461,7 +463,11 @@ private fun VideoActions(
                         if (now.audioOnly) Icons.Default.Videocam else Icons.Default.Headset,
                         if (now.audioOnly) R.string.video else R.string.background,
                     ) {
-                        if (now.audioOnly) session.mode(false) else session.playInBackground()
+                        when {
+                            preview != null -> vm.startPreview(preview, background = true)
+                            now.audioOnly -> session.mode(false)
+                            else -> session.playInBackground()
+                        }
                     }
                     if (
                         remember(context) {
@@ -476,7 +482,7 @@ private fun VideoActions(
                     DetailAction(
                         Icons.Default.FileDownload,
                         R.string.download,
-                        enabled = now.streams?.live == false,
+                        enabled = preview != null || now.streams?.live == false,
                     ) {
                         vm.downloadId = video.id
                     }
@@ -543,7 +549,9 @@ private fun Description(
             chapters.forEach { item ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled = now.phase.allowsSeeking) { seek(item.startMs) }
+                        .clickable(enabled = vm.preview?.page === now || now.phase.allowsSeeking) {
+                            seek(item.startMs)
+                        }
                         .padding(vertical = 10.dp)
                 ) {
                     Text(

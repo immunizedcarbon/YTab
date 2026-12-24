@@ -48,12 +48,24 @@ import kotlin.math.*
 internal fun BoxScope.PlayerPane(
     vm: MainModel,
     session: Playback,
-    now: NowPlaying,
+    active: NowPlaying,
     pip: Boolean,
     popup: () -> Unit,
     back: Float,
     insets: MiniPlayerInsets,
 ) {
+    val mini = !vm.expanded && !pip
+    val full = vm.full || pip
+    val target = if (mini) 1f else 0f
+    val motion = remember(full) { PlayerMotion(target) }
+    // Keep the inspected cover until the sheet has faded into the actual audio controls.
+    var outgoing by remember { mutableStateOf<VideoPreview?>(null) }
+    val compact = motion.compact && active.video != null
+    val collapsed by remember(motion) { derivedStateOf { motion.progress >= 1f && !motion.dragging } }
+    if (!mini || collapsed) SideEffect { outgoing = vm.preview }
+    val inspected = if (mini) outgoing else vm.preview
+    val preview = inspected.takeUnless { compact }
+    val now = preview?.page ?: active
     val raw = now.video ?: return
     // Fullscreen controls use the chapter list. PiP and the mini-player have no chapter controls.
     if (now.local == null && vm.expanded && !pip) {
@@ -65,12 +77,14 @@ internal fun BoxScope.PlayerPane(
     val details = if (now.local == null) vm.metadata(raw.id) else null
     val restricted = now.phase.restricted
     val video =
-        remember(raw, details, restricted) {
+        remember(raw, details, restricted, preview) {
             // A shared link can lack both the title and the uploader if playback is denied.
             if (details == null) raw
             else
                 raw.copy(
-                    title = if (restricted) details.title.ifBlank { raw.title } else raw.title,
+                    title =
+                        if (restricted || preview != null) details.title.ifBlank { raw.title }
+                        else raw.title,
                     channel = raw.channel.ifBlank { details.channel },
                     channelId = raw.channelId.ifBlank { details.channelId },
                 )
@@ -88,8 +102,6 @@ internal fun BoxScope.PlayerPane(
             now.phase != Phase.Ended &&
             now.phase !is Phase.Failed &&
             now.phase != Phase.WaitingForNetwork
-    val mini = !vm.expanded && !pip
-    val full = vm.full || pip
     val activity = LocalActivity.current ?: return
     val window = activity.window
     // Keep Android's previous rotation policy, including user lock and reverse landscape.
@@ -114,9 +126,6 @@ internal fun BoxScope.PlayerPane(
             window.attributes = window.attributes.apply { screenBrightness = -1f }
         }
     }
-    val target = if (mini) 1f else 0f
-    // A selected video can replace a minimized item. Keep its actual starting position.
-    val motion = remember(full) { PlayerMotion(target) }
     val predictingBack = !full && back > 0f
     // Settle from the last preview, including when a predictive back gesture is cancelled.
     if (predictingBack) SideEffect { motion.progress = back }
@@ -163,7 +172,8 @@ internal fun BoxScope.PlayerPane(
         val initialHeight =
             when {
                 full -> maxHeight
-                now.portrait -> portraitHeight(wide, maxHeight, landscape, tablet)
+                // Keep both endpoints of the drag fixed when portrait and landscape covers differ.
+                inspected?.portrait ?: now.portrait -> portraitHeight(wide, maxHeight, landscape, tablet)
                 tablet -> minOf(wide * 9 / 16, maxHeight - 190.dp)
                 else -> minOf(wide * 9 / 16, maxHeight * .74f)
             }
@@ -225,7 +235,8 @@ internal fun BoxScope.PlayerPane(
                         else Modifier.fillMaxSize()
                     Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
                         Box(media) {
-                            if (!now.audioOnly && !remote) VideoSurface(session.player, now.playing)
+                            if (preview == null && !now.audioOnly && !remote)
+                                VideoSurface(session.player, now.playing)
                             if (remote || now.showCover) {
                                 VideoCover(video, now.local != null, now.audioOnly, motion, now.portrait)
                             }
@@ -248,8 +259,11 @@ internal fun BoxScope.PlayerPane(
                                         }
                                     }
                             ) {
-                                if (remote) CastStatus(receiver?.name.orEmpty())
-                                Controls(vm, session, now, activity, chapters, remote, tablet)
+                                if (preview != null) PreviewControls(vm, preview, tablet)
+                                else {
+                                    if (remote) CastStatus(receiver?.name.orEmpty())
+                                    Controls(vm, session, now, activity, chapters, remote, tablet)
+                                }
                             }
                         }
                 }
@@ -297,7 +311,10 @@ internal fun BoxScope.PlayerPane(
                                 details,
                                 chapters,
                                 remote,
-                                session::seek,
+                                { at ->
+                                    if (preview != null) vm.startPreview(preview, offset = at)
+                                    else session.seek(at)
+                                },
                                 popup,
                                 tabletVideo = if (tablet) DpSize(wide, initialHeight) else null,
                             )
@@ -317,6 +334,43 @@ internal fun BoxScope.PlayerPane(
                     drawRect(if (local) lerpColor(surface, bar, motion.barAlpha) else bar)
                 }
         )
+    }
+}
+
+/** The inspected page must never forward a transport gesture to the background player. */
+@Composable
+private fun PreviewControls(vm: MainModel, preview: VideoPreview, tablet: Boolean) {
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(Color.Black.copy(.46f))
+                .then(if (vm.full) Modifier.safeDrawingPadding().padding(12.dp) else Modifier)
+                .padding(horizontal = 6.dp)
+        ) {
+            if (!vm.full) {
+                PlayerIcon(Icons.Default.KeyboardArrowDown, R.string.minimize_player) {
+                    vm.expanded = false
+                }
+            }
+            if (!tablet) {
+                Row(Modifier.align(Alignment.TopEnd)) {
+                    PlayerIcon(Icons.AutoMirrored.Filled.List, R.string.queue) { vm.go(Page.QUEUE) }
+                    PlayerIcon(Icons.Default.Cast, R.string.cast) { vm.castPicker.open() }
+                }
+            }
+            IconButton(
+                onClick = { vm.startPreview(preview) },
+                modifier = Modifier.align(Alignment.Center).size(64.dp),
+            ) {
+                Icon(Icons.Default.PlayArrow, stringResource(R.string.play), Modifier.size(54.dp))
+            }
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                PlayerIcon(
+                    if (vm.full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    R.string.fullscreen,
+                ) { vm.full = !vm.full }
+            }
+        }
     }
 }
 

@@ -293,7 +293,7 @@ fun CastPicker(vm: MainModel, now: NowPlaying) {
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable(
-                                    enabled = now.streams != null && !vm.castPicker.connecting
+                                    enabled = vm.castPicker.canCast(now) && !vm.castPicker.connecting
                                 ) {
                                     pendingDevice = if (selected) null else device
                                 }

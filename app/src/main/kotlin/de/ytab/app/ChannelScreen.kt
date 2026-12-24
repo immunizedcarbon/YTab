@@ -1,6 +1,9 @@
 package de.ytab.app
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.DraggableState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.*
@@ -22,8 +25,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -55,26 +60,31 @@ private val ChannelTab.label: Int
 internal fun ChannelScreen(vm: MainModel, screen: Screen) {
     val channel = requireNotNull(screen.channel)
     val info = channel.info
-    if (channel.unavailable) {
-        val channels by vm.channels.collectAsStateWithLifecycle()
-        val id = screen.route.key
-        Empty(Page.CHANNEL, R.string.channel_unavailable) {
-            if (channels.any { it.id == id })
-                TextButton({ vm.unsubscribe(id) }) { Text(stringResource(R.string.unsubscribe)) }
-            TextButton({ vm.refresh() }) { Text(stringResource(R.string.retry)) }
-        }
-        return
-    }
     if (info == null) {
         val result = channel[screen.route.tab]
-        if (result.failed)
-            Empty(Page.CHANNEL, if (result.limited) R.string.rate_limit else R.string.error) {
-                TextButton({ vm.refresh() }) { Text(stringResource(R.string.retry)) }
+        val error =
+            when {
+                channel.unavailable -> R.string.channel_unavailable
+                result.limited -> R.string.rate_limit
+                result.failed -> R.string.error
+                else -> null
             }
-        else
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+        Box(Modifier.fillMaxSize().scrollWithFade(), contentAlignment = Alignment.Center) {
+            if (error == null) CircularProgressIndicator()
+            else
+                Empty(Page.CHANNEL, error) {
+                    val id = screen.route.key
+                    if (channel.unavailable) {
+                        val channels by vm.channels.collectAsStateWithLifecycle()
+                        if (channels.any { it.id == id })
+                            TextButton({ vm.unsubscribe(id) }) {
+                                Text(stringResource(R.string.unsubscribe))
+                            }
+                    }
+                    TextButton({ vm.refresh() }) { Text(stringResource(R.string.retry)) }
+                    ChannelLinks(vm, id)
+                }
+        }
         return
     }
     val tabs =
@@ -116,16 +126,7 @@ internal fun ChannelScreen(vm: MainModel, screen: Screen) {
     }
     val header = remember { CollapsingHeader() }
     Column(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.clipToBounds().layout { measurable, constraints ->
-                val child = measurable.measure(constraints.copy(minHeight = 0))
-                header.limit = child.height.toFloat()
-                val offset = header.hidden.roundToInt().coerceIn(0, child.height)
-                layout(child.width, child.height - offset) { child.placeRelative(0, -offset) }
-            }
-        ) {
-            ChannelHeader(vm, info)
-        }
+        ChannelHeader(vm, info, header)
         ChannelTabs(labels, pager) { index ->
             scope.launch { pager.animateScrollToPage(index, animationSpec = navigationTween()) }
         }
@@ -148,6 +149,8 @@ internal fun ChannelScreen(vm: MainModel, screen: Screen) {
 }
 
 private class CollapsingHeader : NestedScrollConnection {
+    val drag = DraggableState { consume(it) }
+
     var limit = 0f
         set(value) {
             field = value
@@ -210,6 +213,7 @@ private fun ChannelTabs(labels: List<Int>, pager: PagerState, onClick: (Int) -> 
                     Modifier.padding(horizontal = 16.dp),
                     maxLines = 1,
                     fontSize = 14.sp,
+                    lineHeight = 18.sp,
                     color = Color.White.copy(alpha = if (active) 1f else .75f),
                     fontWeight = FontWeight.Medium,
                 )
@@ -377,11 +381,38 @@ private fun ChannelPage(
 }
 
 @Composable
-private fun ChannelHeader(vm: MainModel, info: ChannelInfo) {
-    val subscriptions by vm.channels.collectAsStateWithLifecycle()
-    val followed = subscriptions.any { it.id == info.id }
+private fun ChannelHeader(vm: MainModel, info: ChannelInfo, header: CollapsingHeader) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve room for the avatar, three touch targets, the name and a scaled subscribe label.
+        val inline = maxWidth >= 280.dp + 240.dp * LocalDensity.current.fontScale
+        val banner = if (info.banner.isNotBlank() && maxHeight >= 280.dp) 70.dp else 0.dp
+        // A short split window can fit less than the header. Let the header itself scroll away.
+        Column(
+            Modifier.clipToBounds()
+                .draggable(header.drag, Orientation.Vertical)
+                .layout { measurable, constraints ->
+                    val child = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
+                    header.limit = child.height.toFloat()
+                    val offset = header.hidden.roundToInt().coerceIn(0, child.height)
+                    layout(child.width, constraints.constrainHeight(child.height - offset)) {
+                        child.placeRelative(0, -offset)
+                    }
+                }
+        ) {
+            ChannelProfile(vm, info, banner, inline)
+            if (!inline)
+                ChannelActions(
+                    vm,
+                    info,
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, bottom = 4.dp),
+                )
+        }
+    }
+}
+
+@Composable
+private fun ChannelProfile(vm: MainModel, info: ChannelInfo, banner: Dp, inline: Boolean) {
     Box(Modifier.fillMaxWidth()) {
-        val banner = if (info.banner.isNotBlank()) 70.dp else 0.dp
         if (banner > 0.dp)
             AsyncImage(
                 info.banner,
@@ -409,26 +440,12 @@ private fun ChannelHeader(vm: MainModel, info: ChannelInfo) {
                         info.subscribers.ifBlank { info.handle },
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
             }
-            Surface(
-                color = if (followed) Color(0xffd6d6d6) else Brand,
-                shape = RoundedCornerShape(2.dp),
-                shadowElevation = 2.dp,
-            ) {
-                Text(
-                    stringResource(if (followed) R.string.subscribed else R.string.subscribe)
-                        .uppercase(),
-                    Modifier.clickable(role = Role.Button) {
-                            vm.toggleSubscription(info.id, info.name, info.avatar)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (followed) Color.Black else Color.White,
-                )
-            }
+            if (inline) ChannelActions(vm, info)
         }
         Avatar(
             info.avatar,
@@ -437,6 +454,40 @@ private fun ChannelHeader(vm: MainModel, info: ChannelInfo) {
                 .padding(8.dp)
                 .border(2.dp, Color.White, CircleShape),
         )
+    }
+}
+
+@Composable
+private fun ChannelActions(vm: MainModel, info: ChannelInfo, modifier: Modifier = Modifier) {
+    val subscriptions by vm.channels.collectAsStateWithLifecycle()
+    val followed = subscriptions.any { it.id == info.id }
+    FlowRow(modifier, horizontalArrangement = Arrangement.SpaceBetween) {
+        ChannelLinks(vm, info.id, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp))
+        Surface(
+            onClick = { vm.toggleSubscription(info.id, info.name, info.avatar) },
+            modifier = Modifier.align(Alignment.CenterVertically).semantics { role = Role.Button },
+            color = if (followed) Color(0xffd6d6d6) else Brand,
+            shape = RoundedCornerShape(2.dp),
+            shadowElevation = 2.dp,
+        ) {
+            Text(
+                stringResource(if (followed) R.string.subscribed else R.string.subscribe).uppercase(),
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (followed) Color.Black else Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelLinks(vm: MainModel, id: String, modifier: Modifier = Modifier) {
+    Row(modifier) {
+        ChannelLinkActions(vm, id, dismiss = {}) { icon, label, action ->
+            Action(icon, label, click = action)
+        }
     }
 }
 

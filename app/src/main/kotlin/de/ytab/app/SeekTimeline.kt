@@ -5,6 +5,7 @@ package de.ytab.app
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.widget.SeekBar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -54,7 +55,8 @@ private class ChapterBar(context: Context) : SeekBar(context), SeekBar.OnSeekBar
     var scrub: (Long?) -> Unit = {}
     var commit: (Long) -> Unit = {}
     private var tracking = false
-    private var cancelled = false
+    private var releasing = false
+    private var beforeDrag = 0
     private val gap = resources.displayMetrics.density
 
     init {
@@ -81,13 +83,15 @@ private class ChapterBar(context: Context) : SeekBar(context), SeekBar.OnSeekBar
         }
     }
 
-    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        cancelled = event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // Android calls onStopTrackingTouch both on release and on interception by the player.
+        releasing = event.actionMasked == MotionEvent.ACTION_UP
         return super.dispatchTouchEvent(event)
     }
 
     override fun onStartTrackingTouch(bar: SeekBar) {
         tracking = true
+        beforeDrag = progress
         scrub(progress.toLong())
     }
 
@@ -99,7 +103,7 @@ private class ChapterBar(context: Context) : SeekBar(context), SeekBar.OnSeekBar
 
     override fun onStopTrackingTouch(bar: SeekBar) {
         tracking = false
-        if (!cancelled) commit(progress.toLong())
+        if (releasing) commit(progress.toLong()) else progress = beforeDrag
         scrub(null)
     }
 }

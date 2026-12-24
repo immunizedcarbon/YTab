@@ -102,14 +102,29 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     val transfers = dao.transfers().state(emptyList())
     val session = graph.playback.session
     val playing = session.flatMapLatest { it?.state ?: flowOf(NowPlaying()) }.state(NowPlaying())
-    var expanded by mutableStateOf(false)
+    internal var preview by mutableStateOf<VideoPreview?>(null)
+        private set
+    private var showingPlayer by mutableStateOf(false)
+    var expanded: Boolean
+        get() = showingPlayer
+        set(value) {
+            if (!value && preview != null) {
+                preview = null
+                detailRequest?.cancel()
+                detailsLoading = false
+            }
+            showingPlayer = value
+        }
     var full by mutableStateOf(false)
     val query = TextFieldState()
     internal var shareTarget by mutableStateOf<ShareTarget?>(null)
     var saveTo by mutableStateOf<Video?>(null)
     var removeSaved by mutableStateOf<Video?>(null)
     internal var downloadId by mutableStateOf<String?>(null)
-    internal val castPicker = CastPickerState(graph.playback, viewModelScope) { expanded }
+    internal val castPicker =
+        CastPickerState(graph.playback, viewModelScope, { expanded }, { preview }) {
+            startPreview(it, autoplay = false)
+        }
 
     var message by mutableStateOf<String?>(null)
     internal var screen by mutableStateOf(Screen(Route(Page.LIVE)))
@@ -150,8 +165,8 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
 
     fun loadDetails(id: String) {
         // The queue may have advanced while this window was stopped.
-        val active = session.value?.state?.value ?: return
-        if (!expanded || active.local != null || active.video?.id != id) return
+        val shown = preview?.page ?: session.value?.state?.value ?: return
+        if (!expanded || shown.local != null || shown.video?.id != id) return
         if (detailId == id && (details != null || detailRequest?.isActive == true)) return
         detailRequest?.cancel()
         detailId = id
@@ -222,7 +237,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             playing
                 .onEach { item ->
                     // Android can stop playback while this screen is in the background.
-                    if (item.video == null && session.value?.state?.value?.video == null) {
+                    if (item.video == null && preview == null && session.value?.state?.value?.video == null) {
                         full = false
                         expanded = false
                         castPicker.close()
@@ -278,11 +293,11 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         when {
             full -> {
                 val player = session.value
-                if (app.resources.configuration.smallestScreenWidthDp < 600)
+                if (preview == null && app.resources.configuration.smallestScreenWidthDp < 600)
                     player?.takeUnless { it.cast.active }?.pauseLocal()
                 full = false
             }
-            expanded -> if (session.value?.previousVideo() != true) expanded = false
+            expanded -> if (preview != null || session.value?.previousVideo() != true) expanded = false
             else -> history.removeLastOrNull()?.let { navigate(it, remember = false) }
         }
     }
@@ -414,17 +429,54 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         pending?.cancel()
         pending = viewModelScope.launch {
             val autoplay = background || graph.settings.currentOptions().autoPlay
-            session
-                .filterNotNull()
-                .first()
-                .open(video, offset, background, autoplay = autoplay, portrait = portrait)
+            val player = session.filterNotNull().first()
+            val active = player.state.value
+            val choice = active.selectVideo(video, offset, background, player.cast.active)
+            preview = if (choice == VideoSelection.Inspect) VideoPreview(video, offset, portrait) else null
+            when (choice) {
+                VideoSelection.Inspect -> Unit
+                VideoSelection.ShowCurrent -> if (background) player.playInBackground()
+                VideoSelection.Open ->
+                    player.open(video, offset, background, autoplay = autoplay, portrait = portrait)
+            }
             full = false
             expanded = !background
         }
     }
 
+    /** Only an explicit playback action can commit an inspected title to the media session. */
+    internal fun startPreview(
+        selection: VideoPreview,
+        background: Boolean = false,
+        offset: Long? = selection.offset,
+        autoplay: Boolean = true,
+    ) {
+        if (selection !== preview) return
+        val player = session.value ?: return
+        pending?.cancel()
+        preview = null
+        // Android may already have advanced the queue to this title while its page was open.
+        val active = player.state.value
+        if (autoplay && active.selectVideo(selection.video, offset, background, player.cast.active) ==
+            VideoSelection.ShowCurrent
+        ) {
+            if (background) player.playInBackground()
+            else {
+                player.mode(false)
+                if (!active.wantsPlayback) player.toggle()
+            }
+        } else {
+            player.open(selection.video, offset, background, autoplay = autoplay, portrait = selection.portrait)
+        }
+        if (background) {
+            full = false
+            expanded = false
+        }
+    }
+
     fun playPlaylist(background: Boolean) = withPlaylist { initial ->
         castPicker.close()
+        preview = null
         full = false
         session
             .filterNotNull()
@@ -481,6 +533,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             detailsLoading = false
             castPicker.close()
             full = false
+            preview = null
             player.openDownload(video, uri, media, background)
             expanded = !background
         }

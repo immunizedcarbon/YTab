@@ -4,7 +4,9 @@ import android.view.KeyEvent
 import androidx.compose.runtime.*
 import de.ytab.cast.Receiver
 import de.ytab.playback.NowPlaying
+import de.ytab.playback.Phase
 import de.ytab.playback.PlaybackDependencies
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
 
 /** A picker is bound to the displayed video. A connected remote can also be opened from mini. */
@@ -12,6 +14,8 @@ internal class CastPickerState(
     private val playback: PlaybackDependencies,
     private val scope: CoroutineScope,
     private val expanded: () -> Boolean,
+    private val preview: () -> VideoPreview?,
+    private val prepare: (VideoPreview) -> Unit,
 ) {
     private sealed interface Target {
         data class Video(val id: String) : Target
@@ -34,11 +38,12 @@ internal class CastPickerState(
     val connecting
         get() = connection != null
 
-    fun canCast(now: NowPlaying) = expanded() && now.castSource != null
+    fun canCast(now: NowPlaying) =
+        expanded() && (now.castSource != null || preview()?.page === now)
 
     fun open() {
         val player = playback.session.value ?: return
-        val now = player.state.value
+        val now = preview()?.page ?: player.state.value
         if (connecting) return
         failed = false
         target =
@@ -65,11 +70,26 @@ internal class CastPickerState(
     fun connect(receiver: Receiver) {
         val video = target as? Target.Video ?: return
         val player = playback.session.value ?: return
-        if (connecting || controller.receiver.value != null || !valid(player.state.value)) return
+        val selection = preview()
+        if (connecting || controller.receiver.value != null || !valid(selection?.page ?: player.state.value))
+            return
         failed = false
         connection =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
+                    // Discovery and dismissing the picker leave audio alone. Only a confirmed
+                    // receiver may take over. Never fall back to casting the previous title.
+                    if (selection != null) {
+                        prepare(selection)
+                        val ready = withTimeoutOrNull(20_000) {
+                            player.state.first {
+                                it.video?.id != video.id || it.castSource != null ||
+                                    it.phase is Phase.Failed || it.phase == Phase.WaitingForNetwork ||
+                                    it.streams?.let { streams -> streams.live && streams.hls == null } == true
+                            }
+                        }
+                        check(ready?.castSource?.video?.id == video.id && playback.session.value === player)
+                    }
                     player.cast.connect(receiver, video.id)
                     ensureActive()
                     target = null

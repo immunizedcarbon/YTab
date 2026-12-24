@@ -54,13 +54,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun popup() {
-        val portrait = vm.session.value?.state?.value?.portrait == true
+        val preview = vm.preview
+        val portrait = preview?.portrait ?: (vm.session.value?.state?.value?.portrait == true)
         val ratio = if (portrait) Rational(9, 16) else Rational(16, 9)
         val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
         if (runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)) {
             vm.full = false
             vm.expanded = true
-            vm.session.value?.mode(false)
+            if (preview != null) vm.startPreview(preview) else vm.session.value?.mode(false)
         } else vm.message = getString(R.string.popup_unavailable)
     }
 

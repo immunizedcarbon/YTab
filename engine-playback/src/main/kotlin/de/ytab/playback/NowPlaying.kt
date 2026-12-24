@@ -94,6 +94,14 @@ data class NowPlaying(
     internal val separateTracks
         get() = streams?.live == false && picture != null && audio != null
 
+    // A shrinking buffer at the end of a fully loaded video is not network starvation.
+    internal val adaptivePicture
+        get() =
+            picture?.takeIf {
+                !audioOnly && renderedFrame && streams?.live == false &&
+                    (duration <= 0 || buffered < duration)
+            }
+
     // A background request during initial preparation must not wait for video headers.
     internal fun keepSourceForMode(audioSelected: Boolean) =
         streams?.live == true || separateTracks && (!audioOnly || audioSelected)

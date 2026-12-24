@@ -17,9 +17,11 @@ import okhttp3.Headers
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import okio.ByteString.Companion.toByteString
+import okio.buffer
+import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.*
@@ -121,27 +123,85 @@ class YoutubeTest {
         assertThrows(IOException::class.java) { Proto(byteArrayOf(10, 4, 1)) }
     }
 
-    @Test
-    fun exactByteSeekSurvivesPlayerReloadAndSkipsOtherTracks() {
+    private fun session(length: Long): Session {
         fun rendition(itag: Int, mime: String) =
             Rendition(
-                Track("", mime, "", 128000, 0, 0, null, true, itag, 5, "track-$itag", ""),
+                Track("", mime, "", 128000, 0, 0, null, true, itag, length, "track-$itag", ""),
                 FormatId(itag, 1, ""),
                 "",
             )
-        val audio = rendition(140, "audio/mp4")
-        val session =
-            Session(
-                id,
-                5000,
-                "https://example.googlevideo.com/videoplayback",
-                byteArrayOf(1),
-                Client.Android,
-                null,
-                listOf(audio, rendition(137, "video/mp4")),
-            )
-        fun Buffer.frame(type: Int, body: ByteArray) =
-            writeByte(type).writeByte(body.size).write(body)
+        return Session(
+            id,
+            5000,
+            "https://example.googlevideo.com/videoplayback",
+            byteArrayOf(1),
+            Client.Android,
+            null,
+            listOf(rendition(140, "audio/mp4"), rendition(137, "video/mp4")),
+        )
+    }
+
+    private fun Buffer.frame(type: Int, body: ByteArray): Buffer {
+        writeByte(type)
+        if (body.size < 128) writeByte(body.size) else writeByte(240).writeIntLe(body.size)
+        return write(body)
+    }
+
+    private fun Request.response(bytes: ByteArray) =
+        Response.Builder()
+            .code(200)
+            .message("OK")
+            .request(this)
+            .protocol(Protocol.HTTP_2)
+            .body(bytes.inputStream().source().buffer().asResponseBody())
+            .build()
+
+    @Test
+    fun largeMediaFrameSupportsPartialReadsAndChecksLengthBeforeReturningData() {
+        val data = ByteArray(32_769) { it.toByte() }
+        val session = session(data.size.toLong())
+        val offset = 8193L
+        fun reader(declared: Long = data.size.toLong(), truncate: Boolean = false): SabrReader {
+            val header = encode {
+                int(1, 1)
+                int(3, 140)
+                int(14, declared)
+            }
+            val wire =
+                Buffer()
+                    .frame(20, header)
+                    .frame(21, byteArrayOf(1) + data)
+            val bytes =
+                if (truncate) wire.readByteArray(wire.size - 1)
+                else wire.frame(22, byteArrayOf(1)).readByteArray()
+            return SabrReader({ it.response(bytes) }, session, session.renditions.first(), offset) {
+                _, _ ->
+                error("Unexpected reload")
+            }
+        }
+        reader().use { source ->
+            val result = ByteArray(data.size - offset.toInt())
+            var read = 0
+            while (read < result.size) {
+                val count = source.read(result, read, minOf(237, result.size - read))
+                assertTrue(count > 0)
+                read += count
+            }
+            assertArrayEquals(data.copyOfRange(offset.toInt(), data.size), result)
+            assertEquals(-1, source.read(result, 0, 1))
+        }
+        reader(data.size - 1L).use { source ->
+            assertThrows(IOException::class.java) { source.read(ByteArray(1), 0, 1) }
+        }
+        reader(truncate = true).use { source ->
+            assertThrows(IOException::class.java) { source.read(ByteArray(1), 0, 1) }
+        }
+    }
+
+    @Test
+    fun exactByteSeekSurvivesPlayerReloadAndSkipsOtherTracks() {
+        val session = session(5)
+        val audio = session.renditions.first()
         val first = Buffer().frame(46, encode { message(1) { text(1, "resume") } })
         val second =
             Buffer()
@@ -163,18 +223,14 @@ class YoutubeTest {
                     },
                 )
                 .frame(21, byteArrayOf(2, 1, 2))
-                .frame(21, byteArrayOf(2, 3, 4, 5))
+                .frame(21, byteArrayOf(2, 3))
+                .frame(99, byteArrayOf(9, 8, 7))
+                .frame(21, byteArrayOf(2, 4, 5))
                 .frame(22, byteArrayOf(2))
         var sent = 0
         val execute: (Request) -> Response = { request ->
             val bytes = (if (sent++ == 0) first else second).readByteArray()
-            Response.Builder()
-                .code(200)
-                .message("OK")
-                .request(request)
-                .protocol(Protocol.HTTP_2)
-                .body(bytes.toResponseBody())
-                .build()
+            request.response(bytes)
         }
         SabrReader(execute, session, audio, 2) { old, token ->
                 assertEquals("resume", token)
@@ -182,7 +238,8 @@ class YoutubeTest {
             }
             .use {
                 val result = ByteArray(3)
-                assertEquals(3, it.read(result, 0, 3))
+                assertEquals(1, it.read(result, 0, 3))
+                assertEquals(2, it.read(result, 1, 2))
                 assertArrayEquals(byteArrayOf(3, 4, 5), result)
                 assertEquals(-1, it.read(result, 0, 3))
             }

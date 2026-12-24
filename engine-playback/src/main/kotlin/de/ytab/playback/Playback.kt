@@ -339,6 +339,8 @@ internal constructor(
     }
 
     private fun preparePlayer() {
+        // Screen-off playback needs a CPU wake lock. Local files never need a Wi-Fi lock.
+        player.setWakeMode(if (now.local == null) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
         // The resolver or history lookup may finish before a queued device callback arrives.
         if (startWhenReady) audioRoute.check()
         player.playWhenReady = startWhenReady
@@ -378,8 +380,8 @@ internal constructor(
     }
 
     private fun adjust() {
-        if (!videoVisible || !now.renderedFrame) return
-        val picture = now.picture ?: return
+        if (!videoVisible) return
+        val picture = now.adaptivePicture ?: return
         if ((manualHeight ?: options.height) != 0 || picture.bitrate <= 0 || ladder.size < 2) return
         val estimate = device.bandwidthEstimate()
         val ratio = estimator.sample(estimate, BitrateBps(picture.bitrate))

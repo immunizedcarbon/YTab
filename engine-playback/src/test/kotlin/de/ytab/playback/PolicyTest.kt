@@ -1,5 +1,8 @@
 package de.ytab.playback
 
+import android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
+import android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
+import android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
 import de.ytab.core.Options
 import de.ytab.core.Video
 import de.ytab.youtube.AccessReason
@@ -175,6 +178,15 @@ class PolicyTest {
         recovery.onProgress(live = true, consecutiveSeconds = 60)
         assertEquals(first, recovery.failure(ErrorKind.Network, true))
         assertEquals(Phase.Failed(ErrorKind.Network), recovery.failure(ErrorKind.Network, true))
+    }
+
+    @Test
+    fun retryWaitsForPortalLoginButDoesNotRequireValidationProbes() {
+        fun online(vararg capabilities: Int) = canRetryPlayback(capabilities::contains)
+        assertFalse(online())
+        assertFalse(online(NET_CAPABILITY_INTERNET, NET_CAPABILITY_CAPTIVE_PORTAL))
+        assertTrue(online(NET_CAPABILITY_INTERNET))
+        assertTrue(online(NET_CAPABILITY_INTERNET, NET_CAPABILITY_VALIDATED))
     }
 
     @Test

@@ -10,7 +10,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.Buffer
+import okio.BufferedSource
 
 /**
  * Pull-based VOD reader. Only the current UMP frame is held while Media3 consumes the data.
@@ -24,7 +24,7 @@ internal class SabrReader(
     private val reload: (Session, String) -> Session,
 ) : Closeable {
     private val state = RequestState(session, selected)
-    private val pending = Buffer()
+    private var pending = 0
     private val headers = mutableMapOf<Int, Segment>()
     private var response: Response? = null
     private var offset = start
@@ -46,7 +46,7 @@ internal class SabrReader(
 
     fun read(buffer: ByteArray, start: Int, count: Int): Int {
         if (count == 0) return 0
-        while (pending.exhausted()) {
+        while (pending == 0) {
             if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
             if (offset >= state.selected.track.length) return -1
             if (response == null) {
@@ -60,17 +60,21 @@ internal class SabrReader(
                 continue
             }
             val part = source.part()
-            requestSize += part.payload.size
+            requestSize += part.size
             if (++requestCount > 32768 || requestSize > 192L * 1024 * 1024)
                 throw IOException("SABR response limit")
             when (part.type) {
-                20 -> header(Segment(Proto(part.payload)))
-                21 -> media(part.payload)
-                22 -> complete(part.payload)
+                20 -> header(Segment(Proto(part.readPayload())))
+                21 -> media(source, part.size)
+                22 -> complete(part.readPayload())
                 else -> part.control()?.let(state::observe)
             }
         }
-        return pending.read(buffer, start, count)
+        // Drain this frame straight from OkHttp's buffer, never crossing its checked boundary.
+        val read = response!!.body.source().read(buffer, start, minOf(count, pending))
+        if (read < 0) throw IOException("Truncated SABR frame")
+        pending -= read
+        return read
     }
 
     private fun header(segment: Segment) {
@@ -89,22 +93,26 @@ internal class SabrReader(
         headers[segment.id] = segment
     }
 
-    private fun media(bytes: ByteArray) {
-        if (bytes.isEmpty()) throw IOException("Missing media header ID")
-        val segment = headers[bytes[0].toInt() and 255] ?: return
+    private fun media(source: BufferedSource, size: Int) {
+        if (size == 0) throw IOException("Missing media header ID")
+        val length = size - 1L
+        val segment = headers[source.readByte().toInt() and 255]
+        if (segment == null) {
+            source.skip(length)
+            return
+        }
         val from = segment.offset + segment.consumed
-        segment.consumed += bytes.size - 1
         if (
             from > offset ||
-                from + bytes.size - 1 > state.selected.track.length ||
-                (segment.size > 0 && segment.consumed > segment.size)
+                length > state.selected.track.length - from ||
+                (segment.size > 0 && length > segment.size - segment.consumed)
         )
             throw IOException("SABR segment outside expected range")
-        val skipped = offset - from
-        if (skipped >= bytes.size - 1) return
-        val length = bytes.size - 1 - skipped.toInt()
-        pending.write(bytes, 1 + skipped.toInt(), length)
-        offset += length
+        segment.consumed += length
+        val skipped = minOf(offset - from, length)
+        source.skip(skipped)
+        pending = (length - skipped).toInt()
+        offset += pending
     }
 
     private fun complete(bytes: ByteArray) {
@@ -226,6 +234,6 @@ internal class SabrReader(
 
     override fun close() {
         closeResponse()
-        pending.clear()
+        pending = 0
     }
 }

@@ -62,6 +62,29 @@ class PlaybackStateTest {
     }
 
     @Test
+    fun automaticAdjustmentLeavesCompletedBuffersAndRetainedAudioAlone() {
+        val playing =
+            NowPlaying(
+                video,
+                Phase.Playing,
+                streams,
+                audio,
+                picture,
+                position = 16_000,
+                buffered = 17_000,
+                duration = 20_000,
+                renderedFrame = true,
+            )
+        assertSame(picture, playing.adaptivePicture)
+        assertSame(picture, playing.copy(duration = 0).adaptivePicture)
+        assertNull(playing.copy(buffered = 20_000).adaptivePicture)
+        assertNull(playing.copy(buffered = 20_001).adaptivePicture)
+        assertNull(playing.copy(audioOnly = true).adaptivePicture)
+        assertNull(playing.copy(renderedFrame = false).adaptivePicture)
+        assertNull(playing.copy(streams = streams.copy(live = true)).adaptivePicture)
+    }
+
+    @Test
     fun automaticSelectionSamplesDeviceOnceEvenWhenSkippingSeveralQualities() {
         val levels =
             listOf(2160, 1440, 1080, 720, 480).map { height ->

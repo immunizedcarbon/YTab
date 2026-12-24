@@ -20,14 +20,18 @@ private fun BufferedSource.uint(): Int {
     return value
 }
 
-internal class Part(val type: Int, val payload: ByteArray)
+/** The entire payload is buffered. Consume it before reading the next part. */
+internal class Part(val type: Int, val size: Int, private val source: BufferedSource) {
+    fun readPayload() = source.readByteArray(size.toLong())
+}
 
 internal fun BufferedSource.part(): Part {
     val type = uint()
     val size = uint()
     val limit = if (type == 21) 4 * 1024 * 1024 else 512 * 1024
     if (size > limit) throw IOException("UMP part too large")
-    return Part(type, readByteArray(size.toLong()))
+    require(size.toLong())
+    return Part(type, size, this)
 }
 
 private fun Buffer.varint(): Long {

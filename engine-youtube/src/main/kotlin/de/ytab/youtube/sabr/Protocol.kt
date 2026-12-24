@@ -60,6 +60,7 @@ internal sealed interface Control {
 }
 
 internal fun Part.control(): Control? {
+    val payload = readPayload()
     if (type == 62) return Control.End
     if (type !in intArrayOf(35, 43, 44, 45, 46, 51, 57, 58, 59)) return null
     val body = Proto(payload)

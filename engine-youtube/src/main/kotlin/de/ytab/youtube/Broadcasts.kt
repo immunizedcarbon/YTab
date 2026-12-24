@@ -81,7 +81,7 @@ internal fun feedPage(pages: Collection<VideoPage>): VideoPage {
  */
 private val audience =
     Regex(
-        """([0-9][0-9., ]*)(?:(Tsd|Mio|Mrd|тыс|млн|млрд|тис|mil(?:lones)?|Mds?|[KMB])\b)?""",
+        """([0-9][0-9., ]*)(?:(Tsd|Mio|Mrd|тыс|млн|млрд|тис|mil(?:lones)?|Mds?|[KMB])(?![\p{L}\p{M}\p{N}_]))?""",
         RegexOption.IGNORE_CASE,
     )
 

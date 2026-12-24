@@ -89,8 +89,7 @@ class PlaybackService : MediaSessionService() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 scope.launch {
                     device.updateNetwork(caps)
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-                        playback.networkRestored()
+                    if (device.online) playback.networkRestored()
                     playback.refreshPreload()
                 }
             }
@@ -125,7 +124,6 @@ class PlaybackService : MediaSessionService() {
                 .build()
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.setHandleAudioBecomingNoisy(true)
-        player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         val endpoint =
             QueuePlayer(

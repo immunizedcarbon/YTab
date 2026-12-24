@@ -20,6 +20,11 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import de.ytab.youtube.Track
 import java.util.concurrent.ConcurrentHashMap
 
+// Validation probes can be disabled. Only an explicit captive portal blocks an Internet route.
+internal inline fun canRetryPlayback(hasCapability: (Int) -> Boolean) =
+    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        !hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+
 internal class Device(private val context: Context) {
     val network = context.getSystemService(ConnectivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -30,13 +35,10 @@ internal class Device(private val context: Context) {
         }
     }
     private val decoders = ConcurrentHashMap<String, List<MediaCodecInfo.VideoCapabilities>>()
-    private val caps
-        get() = network.getNetworkCapabilities(network.activeNetwork)
+    private var currentNetwork = network.getNetworkCapabilities(network.activeNetwork)
 
     val online
-        get() = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-
-    private var currentNetwork = caps
+        get() = currentNetwork?.let { canRetryPlayback(it::hasCapability) } == true
 
     @Volatile
     var targetSeconds: Int = bufferTarget(currentNetwork)

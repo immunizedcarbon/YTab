@@ -5,7 +5,6 @@ import java.security.KeyStore
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
-import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.resume
@@ -25,18 +24,6 @@ import okhttp3.TlsVersion
 import org.conscrypt.Conscrypt
 
 object YoutubeHttp {
-    @Volatile
-    var lastHandshake: String? = null
-        private set
-
-    @Volatile
-    var lastSabrStatus: String? = null
-        internal set
-
-    @Volatile
-    var lastWebStatus: String? = null
-        internal set
-
     val client: OkHttpClient by lazy {
         // Keep Android's trust manager (Network Security Config, user trust policy).
         // Install nothing process-wide, especially for Cast and local connections.
@@ -58,7 +45,7 @@ object YoutubeHttp {
         val tls =
             ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS)
                 .tlsVersions(TlsVersion.TLS_1_3)
-                // Conscrypt exposes a fixed TLS 1.3 list. The effective suite is recorded below.
+                // Conscrypt exposes a fixed TLS 1.3 list.
                 .cipherSuites(
                     CipherSuite.TLS_AES_256_GCM_SHA384,
                     CipherSuite.TLS_CHACHA20_POLY1305_SHA256,
@@ -73,14 +60,6 @@ object YoutubeHttp {
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .addInterceptor(RequestLimits())
-            .addNetworkInterceptor { chain ->
-                val socket = chain.connection()?.socket() as? SSLSocket
-                if (socket != null && Conscrypt.isConscrypt(socket)) {
-                    lastHandshake =
-                        "${socket.session.protocol} ${socket.session.cipherSuite} ${Conscrypt.getGroupName(socket)}"
-                }
-                chain.proceed(chain.request())
-            }
             .build()
     }
 }

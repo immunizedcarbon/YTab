@@ -15,6 +15,40 @@ class BroadcastsTest {
     private val early = Instant.parse("2026-12-24T11:25:00Z").toEpochMilli()
 
     @Test
+    fun aChannelLinkAndAudienceCanAppearOutsideTheirUsualRows() {
+        val owner = id
+        val row = JSONObject(
+            """{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"abcdefghijk",
+             "metadata":{"lockupMetadataViewModel":{"title":{"content":"Title"},
+              "metadata":{"contentMetadataViewModel":{"metadataRows":[
+                {"metadataParts":[{"text":{"content":"42 Aufrufe"}},{"text":{"content":"vor 2 Stunden"}}]},
+                {"metadataParts":[{"text":{"content":"Chapter","commandRuns":[{"onTap":{}}]}}]},
+                {"metadataParts":[{"text":{"content":"Channel 4","commandRuns":[
+                    {"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"$owner"}}}}
+                ]}}]}
+              ]}}}}}"""
+        )
+        val (video, stats) = requireNotNull(lockup(row, null))
+        assertEquals(owner, video.channelId)
+        assertEquals("Channel 4", video.channel)
+        assertEquals(VideoStats("42 Aufrufe", "vor 2 Stunden"), stats)
+        val rows = row.path("metadata", "lockupMetadataViewModel", "metadata",
+            "contentMetadataViewModel")!!.getJSONArray("metadataRows")
+        rows.remove(0)
+        val withoutStats = requireNotNull(lockup(row, null))
+        assertEquals("Channel 4", withoutStats.first.channel)
+        assertTrue(withoutStats.second.views.isEmpty())
+
+        rows.remove(1)
+        rows.getJSONObject(0).getJSONArray("metadataParts").getJSONObject(0)
+            .getJSONObject("text").put("content", "The View")
+        rows.put(JSONObject("""{"metadataParts":[{"text":{"content":"27 visualizzazioni"}}]}"""))
+        val (unlinked, counts) = requireNotNull(lockup(row, null))
+        assertEquals("The View", unlinked.channel)
+        assertEquals("27 visualizzazioni", counts.views)
+    }
+
+    @Test
     fun scheduleUsesExplicitEpochOrAnUnambiguousDate() {
         val page =
             videos(

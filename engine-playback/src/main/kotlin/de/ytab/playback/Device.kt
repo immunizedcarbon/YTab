@@ -20,10 +20,44 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import de.ytab.youtube.Track
 import java.util.concurrent.ConcurrentHashMap
 
-// Validation probes can be disabled. Only an explicit captive portal blocks an Internet route.
+// Validation probes can be disabled. Check for an explicit portal on an accessible route.
 internal inline fun canRetryPlayback(hasCapability: (Int) -> Boolean) =
     hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
         !hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+
+/** A new default network reports its capabilities before it reports access for this app. */
+internal class PlaybackNetwork<N : Any, C : Any>(private val update: (C?) -> Unit) {
+    private var active: N? = null
+    private var usable: C? = null
+    private var blocked = true
+
+    fun available(network: N) {
+        active = network
+        usable = null
+        blocked = true
+        update(null)
+    }
+
+    fun capabilities(network: N, capabilities: C, suspended: Boolean) {
+        if (network != active) return
+        // A cellular network can keep its identity through a temporary loss of signal.
+        usable = capabilities.takeUnless { suspended }
+        if (!blocked) update(usable)
+    }
+
+    fun blocked(network: N, value: Boolean) {
+        if (network != active) return
+        blocked = value
+        update(if (blocked) null else usable)
+    }
+
+    fun lost(network: N) {
+        if (network != active) return
+        active = null
+        usable = null
+        update(null)
+    }
+}
 
 internal class Device(private val context: Context) {
     val network = context.getSystemService(ConnectivityManager::class.java)
@@ -35,7 +69,7 @@ internal class Device(private val context: Context) {
         }
     }
     private val decoders = ConcurrentHashMap<String, List<MediaCodecInfo.VideoCapabilities>>()
-    private var currentNetwork = network.getNetworkCapabilities(network.activeNetwork)
+    private var currentNetwork: NetworkCapabilities? = null
 
     val online
         get() = currentNetwork?.let { canRetryPlayback(it::hasCapability) } == true
@@ -103,7 +137,8 @@ internal class Device(private val context: Context) {
     fun preloadAccess(): PreloadAccess {
         val active = currentNetwork ?: return PreloadAccess.Blocked
         if (
-            !active.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+            !canRetryPlayback(active::hasCapability) ||
+                !active.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
                 memory.isLowRamDevice ||
                 power.isPowerSaveMode ||
                 power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE ||

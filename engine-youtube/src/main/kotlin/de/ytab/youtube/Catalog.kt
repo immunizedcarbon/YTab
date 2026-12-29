@@ -17,7 +17,11 @@ data class VideoStats(
     val live: Boolean = false,
     val scheduledMs: Long? = null,
     val membership: Boolean = false,
-)
+) {
+    /** Approximate relative age for sorting loaded search results only. */
+    val publicationAgeSeconds: Long?
+        get() = if (live || scheduledMs != null) null else relativeAgeSeconds(published)
+}
 
 data class VideoPage(
     val videos: List<Video>,
@@ -42,9 +46,10 @@ internal constructor(
 )
 
 internal class Catalog(private val api: InnerTube) {
-    suspend fun search(query: String): VideoPage {
+    suspend fun search(query: String, duration: SearchDuration): VideoPage {
         if (query.isBlank()) return VideoPage(emptyList())
-        return videos(api.post("search", json("query" to query.trim())), "search")
+        val body = json("query" to query.trim(), "params" to duration.params)
+        return videos(api.post("search", body), "search")
     }
 
     suspend fun channel(id: String): VideoPage = channelInfo(id, ChannelTab.VIDEOS).page

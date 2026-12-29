@@ -18,6 +18,7 @@ class RateLimitedException : IOException("YouTube HTTP 429")
  */
 internal class RequestLimits : Interceptor {
     private val catalog = AtomicLong()
+    private val suggestions = AtomicLong()
     private val streams = AtomicLong()
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -25,6 +26,7 @@ internal class RequestLimits : Interceptor {
         val host = request.url.host
         val deadline =
             when {
+                host == SUGGEST_HOST -> suggestions
                 host == "youtube.com" || host.endsWith(".youtube.com") -> catalog
                 host == "googlevideo.com" || host.endsWith(".googlevideo.com") -> streams
                 else -> return chain.proceed(request)

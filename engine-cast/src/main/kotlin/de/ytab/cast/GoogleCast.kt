@@ -59,7 +59,7 @@ internal class GoogleCast(
         val autoplay: Boolean,
     ) {
         val ready = CompletableDeferred<Boolean>()
-        var id: Int? = null
+        @Volatile var id: Int? = null
         var pauseSent = false
     }
 
@@ -256,15 +256,27 @@ internal class GoogleCast(
                 while (isActive && !lost) {
                     delay(1000)
                     if (lost) break
+                    tick++
+                    val loading = pending
                     val item = status
-                    if (pending == null && item != null && !finished) {
+                    if (loading != null && tick % 2 == 0) {
+                        // Some receivers acknowledge BUFFERING but omit the next unsolicited
+                        // status. The normal session and content checks still guard the reply.
+                        link.send(
+                            MEDIA,
+                            target.transport,
+                            message("GET_STATUS") {
+                                loading.id?.let { put("mediaSessionId", it) }
+                            },
+                        )
+                    } else if (loading == null && item != null && !finished) {
                         link.send(
                             MEDIA,
                             target.transport,
                             message("GET_STATUS") { put("mediaSessionId", item.id) },
                         )
                     }
-                    if (++tick % 6 == 0) link.send(RECEIVER, DEVICE, message("GET_STATUS"))
+                    if (tick % 6 == 0) link.send(RECEIVER, DEVICE, message("GET_STATUS"))
                 }
             } catch (e: CancellationException) {
                 throw e

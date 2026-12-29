@@ -62,6 +62,29 @@ class AudioRouteTest {
     }
 
     @Test
+    fun aRemovalDuringRecoveryWinsOverStaleDeviceAndRouteSnapshots() {
+        route.watch(wantsPlayback = true, casting = false)
+        route.check(removed = setOf(2))
+        assertEquals(0, pauses)
+        route.check(removed = setOf(1))
+        assertEquals(1, pauses)
+        // Neither the reconnection nor a late preparation check re-arms playback.
+        route.check()
+        route.check(removed = setOf(1))
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun removingTheOldRouteKeepsADifferentSelectedHeadsetPlaying() {
+        route.watch(wantsPlayback = true, casting = false)
+        routed = setOf(2)
+        route.check(removed = setOf(1))
+        assertEquals(0, pauses)
+        route.check(removed = setOf(2))
+        assertEquals(1, pauses)
+    }
+
+    @Test
     fun aManualSwitchToTheSpeakerWhileStillConnectedClearsTheOldRoute() {
         route.watch(wantsPlayback = true, casting = false)
         routed = emptySet()

@@ -218,35 +218,54 @@ private fun short(row: JSONObject?, owner: JSONObject): Pair<Video, VideoStats>?
     ) to VideoStats(if (membership) "" else label, "", membership = membership)
 }
 
+// A section label or the channel itself can follow the statistics. Prefer the actual
+// audience label in ambiguous rows, while keeping the positional fallback for other locales.
+private val audienceLabel =
+    Regex(
+        """(?iu)(?:^|\s)(?:views?|watching|waiting|aufrufe?|zuschauer|warten|vues?|spectateurs?|visualizaciones?|visualizzazioni|просмотр\p{L}*|перегляд\p{L}*|смотрят|дивляться)(?:$|\s|[.,])"""
+    )
+
+private fun String.isAudienceCount() = any(Char::isDigit) && audienceLabel.containsMatchIn(this)
+
+private fun List<List<String>>.statistics(author: String): List<String> {
+    val candidates = map { row -> row.filter { it.isNotBlank() && it != author } }
+        .filter { it.isNotEmpty() }
+    return candidates.firstOrNull { it.first().isAudienceCount() }
+        ?: candidates.lastOrNull { row -> row.first().any(Char::isDigit) }
+        ?: candidates.firstOrNull { audienceLabel.containsMatchIn(it.first()) }.orEmpty()
+}
+
 internal fun lockup(row: JSONObject?, owner: JSONObject?): Pair<Video, VideoStats>? {
     if (row.str("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
     val id = row.str("contentId").takeIf(YoutubeLinks.videoPattern::matches) ?: return null
     val meta = row.path("metadata", "lockupMetadataViewModel")
     val title = meta.path("title").caption().takeIf(String::isNotBlank) ?: return null
-    var byline: JSONObject? = null
+    var byline = ""
+    var linkedId: String? = null
     val metadata = meta.metadataRows { text ->
-        if (byline == null && text.has("commandRuns")) byline = text
-    }
-    val author =
-        byline
-            ?.optJSONArray("commandRuns")
-            ?.optJSONObject(0)
-            .path("onTap", "innertubeCommand", "browseEndpoint")
-            ?: meta.path(
-                "image",
-                "decoratedAvatarViewModel",
-                "rendererContext",
-                "commandContext",
-                "onTap",
-                "innertubeCommand",
-                "browseEndpoint",
-            )
-    val hasAuthor = author != null || (owner == null && metadata.size > 1)
-    val authorName =
-        byline.caption().ifBlank {
-            if (hasAuthor) metadata.firstOrNull()?.firstOrNull().orEmpty() else ""
+        if (linkedId == null) text.optJSONArray("commandRuns").eachObject { run ->
+            val endpoint = run.path("onTap", "innertubeCommand", "browseEndpoint")
+            val channel = endpoint.str("browseId")
+            if (linkedId == null && Catalog.channelPattern.matches(channel)) {
+                linkedId = channel
+                byline = text.caption()
+            }
         }
-    val counts = metadata.takeUnless { hasAuthor && it.size == 1 }?.lastOrNull()
+    }
+    val author = linkedId ?: meta.path(
+        "image", "decoratedAvatarViewModel", "rendererContext", "commandContext",
+        "onTap", "innertubeCommand", "browseEndpoint",
+    ).str("browseId").takeIf(Catalog.channelPattern::matches)
+    val authorName =
+        byline.ifBlank {
+            owner.str("title").ifBlank {
+                val first = metadata.firstOrNull()?.firstOrNull().orEmpty()
+                if ((author != null || metadata.size > 1) &&
+                    !first.isAudienceCount() && scheduledStart(first) == null
+                ) first else ""
+            }
+        }
+    val counts = metadata.statistics(authorName)
     var time = 0L
     var live = false
     row.path("contentImage", "thumbnailViewModel")?.optJSONArray("overlays").eachObject { overlay ->
@@ -262,21 +281,21 @@ internal fun lockup(row: JSONObject?, owner: JSONObject?): Pair<Video, VideoStat
         else metadata.firstNotNullOfOrNull { it.firstNotNullOfOrNull(::scheduledStart) }
     val audience =
         counts
-            ?.firstOrNull()
+            .firstOrNull()
             .orEmpty()
             .takeUnless { scheduled != null && scheduledStart(it) != null }
             .orEmpty()
     return Video(
         id,
         title,
-        authorName.ifBlank { owner.str("title") },
-        author.str("browseId").ifBlank { owner.str("externalId") },
+        authorName,
+        author ?: owner.str("externalId"),
         thumbnail(id),
         time,
     ) to
         VideoStats(
             audience,
-            counts?.getOrNull(1).orEmpty(),
+            counts.getOrNull(1).orEmpty(),
             live,
             scheduled,
             membership =

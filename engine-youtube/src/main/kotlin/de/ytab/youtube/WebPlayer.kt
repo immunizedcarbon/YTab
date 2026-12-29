@@ -35,15 +35,14 @@ internal class WebPlayer(context: Context, private val api: InnerTube) {
 
     suspend fun load(id: String, reload: String): Resolution = lock.withLock {
         coroutineScope {
-            YoutubeHttp.lastWebStatus = "Challenge"
             val profile =
                 config?.takeIf { System.nanoTime() - it.at < 900_000_000_000L }
                     ?: configure().also {
+                        // Only the parsed script can be reused. Sessions and proofs stay fresh.
+                        if (config?.script != it.script) playerJs.prepared = null
                         config = it
-                        playerJs.prepared = null
                     }
             val token = proof.forVideo(id, profile.visitor)
-            YoutubeHttp.lastWebStatus = "Player"
             val playback = if (reload.isNotEmpty()) reloadContext(reload) else JSONObject()
             playback.put(
                 "contentPlaybackContext",
@@ -68,9 +67,7 @@ internal class WebPlayer(context: Context, private val api: InnerTube) {
             val data =
                 response.optJSONObject("streamingData")
                     ?: throw IOException("Web player unavailable")
-            YoutubeHttp.lastWebStatus = "QuickJS"
             playerJs.resolve(data, profile.script, cpn)
-            YoutubeHttp.lastWebStatus = "Resolved"
             PlayerResponse.parse(id, response, profile.client, token.decodeBase64()?.toByteArray())
         }
     }

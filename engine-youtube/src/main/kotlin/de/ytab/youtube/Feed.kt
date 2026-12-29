@@ -3,6 +3,8 @@ package de.ytab.youtube
 import de.ytab.core.Video
 import java.io.IOException
 import java.io.StringReader
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import java.text.NumberFormat
 import java.time.Instant
 import javax.xml.parsers.SAXParserFactory
@@ -43,13 +45,18 @@ internal class Feed(
     private val clock: () -> Long = System::nanoTime,
     private val broadcasts: (suspend (String) -> VideoPage)? = null,
 ) {
+    // Shared only by channels actually revalidated in this round. A cache hit cannot renew it.
+    private class ManualRound {
+        var completedAt: Long? = null
+    }
+
     private data class Cached(
         val etag: String?,
         val modified: String?,
         // Validators apply only to RSS. A live badge may temporarily replace the same upload.
         val uploads: VideoPage,
         val checked: Long,
-        val forced: Boolean,
+        val manual: ManualRound?,
         val schedule: VideoPage? = null,
         val page: VideoPage = uploads,
     )
@@ -67,8 +74,11 @@ internal class Feed(
         }
     }
 
-    private class ScheduleLimit(val id: String, val result: Cached, cause: RateLimitedException) :
+    private class ScheduleInterrupted(val id: String, val result: Cached, cause: Exception) :
         IOException(cause)
+
+    private fun Exception.stopsRound() =
+        this is RateLimitedException || this is UnknownHostException || this is NoRouteToHostException
 
     private val cache = LinkedHashMap<String, Cached>(64, 0.75f, true)
     private val rounds = Mutex()
@@ -114,12 +124,12 @@ internal class Feed(
                         val old = cache[id]
                         if (old != null) {
                             pages[id] = if (includeEvents) old.page else old.uploads
-                            val age = start - old.checked
-                            // A first swipe always revalidates an automatic hit, even during the
-                            // TTL.
+                            // A long refresh can outlast the entire double-swipe window.
+                            // Interrupted rounds have only the individual check time.
                             val reuse =
-                                if (force) old.forced && age < 10_000_000_000L
-                                else age < 120_000_000_000L
+                                if (force) old.manual != null &&
+                                    start - (old.manual.completedAt ?: old.checked) < 10_000_000_000L
+                                else start - old.checked < 120_000_000_000L
                             if (reuse) {
                                 if (includeEvents && broadcasts != null && old.schedule == null)
                                     return@mapNotNull Work(id, old, pages[id], reuseUploads = true)
@@ -172,6 +182,7 @@ internal class Feed(
             }
             emit(snapshot(pending.isEmpty(), start))
             if (pending.isEmpty()) return@withLock
+            val manual = if (force) ManualRound() else null
             val pacing = Mutex()
             var index = 0
             val workers =
@@ -188,7 +199,7 @@ internal class Feed(
                             }
                             val response =
                                 if (work.reuseUploads) work.old
-                                else withTimeoutOrNull(12_000) { channel(work, force) }
+                                else withTimeoutOrNull(12_000) { channel(work, manual) }
                             val result =
                                 if (response != null && broadcasts != null && includeEvents) {
                                     val events =
@@ -196,13 +207,13 @@ internal class Feed(
                                             withTimeoutOrNull(6000) { broadcasts.invoke(work.id) }
                                         } catch (e: CancellationException) {
                                             throw e
-                                        } catch (e: RateLimitedException) {
-                                            throw ScheduleLimit(
-                                                work.id,
-                                                work.withSchedule(response, null),
-                                                e,
-                                            )
-                                        } catch (_: Exception) {
+                                        } catch (e: Exception) {
+                                            if (e.stopsRound())
+                                                throw ScheduleInterrupted(
+                                                    work.id,
+                                                    work.withSchedule(response, null),
+                                                    e,
+                                                )
                                             null
                                         }
                                     work.withSchedule(response, events)
@@ -216,18 +227,14 @@ internal class Feed(
                 .merge()
                 .catch { e ->
                     // merge cancels the remaining workers before forwarding a terminal error.
-                    when (e) {
-                        is ScheduleLimit -> {
-                            limited = true
-                            emit(e.id to e.result)
-                        }
+                    val reason = if (e is ScheduleInterrupted) e.cause else e
+                    when (reason) {
                         is RateLimitedException -> limited = true
-                        is java.net.UnknownHostException,
-                        is java.net.NoRouteToHostException -> {
-                            checked = channels.size
-                        }
+                        is UnknownHostException, is NoRouteToHostException -> Unit
                         else -> throw e
                     }
+                    if (e is ScheduleInterrupted) emit(e.id to e.result)
+                    if (!limited) checked = channels.size
                 }
                 .collect { (id, result) ->
                     checked++
@@ -246,11 +253,13 @@ internal class Feed(
                         emit(snapshot(false, now))
                     }
                 }
-            emit(snapshot(true, clock()))
+            val end = clock()
+            manual?.completedAt = end
+            emit(snapshot(true, end))
         }
     }
 
-    private suspend fun channel(work: Work, force: Boolean): Cached? {
+    private suspend fun channel(work: Work, manual: ManualRound?): Cached? {
         val id = work.id
         val old = work.old
         val query =
@@ -258,7 +267,7 @@ internal class Feed(
                 .url("$WEB_ORIGIN/feeds/videos.xml?channel_id=$id")
                 .header("User-Agent", WEB_UA)
                 .apply {
-                    if (force) cacheControl(CacheControl.FORCE_NETWORK)
+                    if (manual != null) cacheControl(CacheControl.FORCE_NETWORK)
                     old?.etag?.let { header("If-None-Match", it) }
                     old?.modified?.let { header("If-Modified-Since", it) }
                 }
@@ -273,18 +282,16 @@ internal class Feed(
                     modified ?: old.modified,
                     old.uploads,
                     clock(),
-                    force,
+                    manual,
                 )
             if (reply.status != 200) throw HttpFailure(reply.status)
             val page = parse(reply.text, id)
-            Cached(etag, modified, page, clock(), force)
+            Cached(etag, modified, page, clock(), manual)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: RateLimitedException) {
-            throw e
         } catch (e: Exception) {
+            if (e.stopsRound()) throw e
             if (e is HttpFailure && e.status == 429) throw RateLimitedException()
-            if (e is java.net.UnknownHostException || e is java.net.NoRouteToHostException) throw e
             if (e is HttpFailure && e.status in setOf(401, 403)) return null
             if (
                 e is java.net.SocketException ||
@@ -298,13 +305,12 @@ internal class Feed(
                     ?.let {
                         val page =
                             it.copy(videos = it.videos.map { video -> video.copy(channelId = id) })
-                        Cached(null, null, page, clock(), force)
+                        Cached(null, null, page, clock(), manual)
                     }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: RateLimitedException) {
-                throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e.stopsRound()) throw e
                 null
             }
         }

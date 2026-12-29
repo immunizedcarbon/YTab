@@ -24,13 +24,19 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 
 **Headphones.** YTab also checks for a disconnected headset while a track is loading. If a cast connection fails, press **Play** to resume locally.
 
-**Browse while listening.** Start a talk in **Background**, then open another video to read its comments or description. Your audio and queue keep going. Tap **Play** or **Background** on the new page when you want to switch. **Back** takes you to the list.
+**Browse while listening.** Start a talk in **Background**, then open another video to read its comments or description. Your audio and queue keep going. Tap **Play** or **Background** on the new page when you want to switch. Starting **Background** on the video page keeps that page open. **Back** takes you to the list.
 
 **Listening on the go.** Choose **Background** to start with just the audio when a separate track is available. By default, YTab only tries to cache the whole track on unmetered connections. You can change this under **Settings → Playback → Preload full audio**. Use **Download** if you need a copy for later.
 
 **Offline playback.** Download an interview, watch the first half on the train, then tap **Background** and listen to the rest on your walk home. YTab uses the same file, so you only download it once.
 
 **Casting.** When you disconnect from the TV, YTab waits for you to tap **Play** before resuming on your phone. Use a trusted network for casting, since the Google Cast library doesn’t verify the receiver’s certificate.
+
+## Finding videos
+
+Type at least two characters and pause. YTab sends your text to Google for YouTube suggestions and then to YouTube for results. Tap a suggestion to search or tap its arrow to keep editing. Turn off **Settings → History → Search as you type** to wait for confirmation before sending a query. **Search history** is a separate setting. Only searches you confirm are saved. Recognized links and restored drafts wait for you to act.
+
+Tap **Relevance** to sort the videos you’ve loaded by age or length. **Newest first** estimates age from labels like “2 days ago”. Ties keep their original order and missing values come last. **Load more** adds another page to the same sorted list. **Any length** filters the search on YouTube by video length, including subsequent pages.
 
 ## Browsing YouTube
 

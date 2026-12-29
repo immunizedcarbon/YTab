@@ -16,8 +16,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
 
-class CastController(private val app: Context, private val source: DataSource.Factory) : Closeable {
+class CastController(
+    private val app: Context,
+    private val source: DataSource.Factory,
+    private val relayClient: OkHttpClient,
+) : Closeable {
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val wire = Castwire(CastwireConfig(httpClient = YoutubeHttp.client))
     private var relay: Relay? = null
@@ -81,7 +86,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
                 checkNetwork(device)
                 disconnectLocked(requested = true)
                 finished = false
-                val server = Relay(device, streams, source, language)
+                val server = Relay(device, streams, source, language, relayClient)
                 relay = server
                 try {
                     val url = server.start(device.protocol)
@@ -121,7 +126,7 @@ class CastController(private val app: Context, private val source: DataSource.Fa
             val client = remote?.takeIf { it.canReplace } ?: return@withContext false
             val originalGeneration = generation
             val device = target.value ?: return@withContext false
-            val server = Relay(device, streams, source, language)
+            val server = Relay(device, streams, source, language, relayClient)
             try {
                 checkNetwork(device)
                 val url = server.start(device.protocol)

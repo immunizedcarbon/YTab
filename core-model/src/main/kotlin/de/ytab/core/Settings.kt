@@ -43,6 +43,7 @@ data class Options(
     val feedEvents: Boolean = true,
     val liveLanguage: String = "",
     val liveCountry: String = "",
+    val searchAsYouType: Boolean = true,
 )
 
 /** Only settings with a real counterpart in this app cross the archive boundary. */
@@ -80,6 +81,7 @@ internal object SettingsCodec {
             "ytab_grid" to false,
             "ytab_feed_events" to true,
             "ytab_live_country" to "",
+            "ytab_search_as_you_type" to true,
             "ytab_live_language" to "",
         )
     private val channel = Regex("UC[A-Za-z0-9_-]{22}")
@@ -108,6 +110,7 @@ internal object SettingsCodec {
             prefs.optBoolean("ytab_feed_events", true),
             prefs.optString("ytab_live_language"),
             prefs.optString("ytab_live_country"),
+            prefs.optBoolean("ytab_search_as_you_type", true),
         )
 
     private fun valid(name: String, value: Any?): Any? =

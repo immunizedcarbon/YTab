@@ -1,5 +1,6 @@
 package de.ytab.playback
 
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -68,7 +69,41 @@ internal class LiveClock(startAtDefault: Boolean = true) {
     }
 }
 
-internal class UnsupportedLiveWindow : IOException("Unsupported live DVR timeline")
+internal class UnsupportedLiveWindow(val timedOut: Boolean = false) :
+    IOException("Unsupported live DVR timeline")
+
+internal fun NowPlaying.reuseLivePlaylist(reason: ErrorKind, error: Throwable): Boolean =
+    when (reason) {
+        ErrorKind.Expired -> !started && !renderedFrame
+        ErrorKind.Source, ErrorKind.Network ->
+            generateSequence(error) { it.cause }.any { it is UnsupportedLiveWindow }
+        else -> false
+    }
+
+/** Limit time spent parsing optional DVR data, independently of the network transfer. */
+internal class DvrDocument(
+    private val clock: () -> Long = System::nanoTime,
+) {
+    private val start = clock()
+
+    fun checkBudget() {
+        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
+        if (clock() - start >= 2_000_000_000L) throw UnsupportedLiveWindow(timedOut = true)
+    }
+
+    fun input(xml: String): ByteArrayInputStream =
+        object : ByteArrayInputStream(xml.encodeToByteArray()) {
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                checkBudget()
+                return super.read(bytes, offset, length)
+            }
+
+            override fun read(): Int {
+                checkBudget()
+                return super.read()
+            }
+        }
+}
 
 /**
  * One YouTube SegmentList variant changes Period.start on every refresh. The same number is
@@ -81,7 +116,24 @@ internal class YouTubeDvr {
     private var firstIngest: Instant? = null
     private var firstSequence = 0L
     private var segmentCount = 0L
-    private val cuepoint = Regex(""" yt:cuepoint[A-Za-z]{1,48}="[^"<]{0,2048}"""")
+
+    // Never give a new regex matcher the entire multi-megabyte document for each marker.
+    private fun afterCuepoint(xml: String, from: Int): Int {
+        var index = from
+        while (index < xml.length && (xml[index] in 'A'..'Z' || xml[index] in 'a'..'z')) {
+            if (++index - from > 48) throw UnsupportedLiveWindow()
+        }
+        if (index == from || !xml.startsWith("=\"", index)) throw UnsupportedLiveWindow()
+        index += 2
+        val limit = index + 2048
+        while (index < xml.length && index <= limit) {
+            when (xml[index++]) {
+                '"' -> return index
+                '<' -> throw UnsupportedLiveWindow()
+            }
+        }
+        throw UnsupportedLiveWindow()
+    }
 
     // Media3 uses the SegmentURL count to index a separately parsed timeline. Require
     // each audio and video representation to address the same entries and clock.
@@ -93,7 +145,7 @@ internal class YouTubeDvr {
 
     // Keep the accepted form narrow. In particular S@r would expand during MPD parsing,
     // and a later S@t could silently reset an already shifted timeline.
-    private fun timelineDuration(xml: String): Long {
+    private fun timelineDuration(xml: String, document: DvrDocument): Long {
         val prefix = "<SegmentTimeline>"
         var index = xml.indexOf(prefix) + prefix.length
         var length = 0L
@@ -102,6 +154,7 @@ internal class YouTubeDvr {
             index += 6
             val end = xml.indexOf('"', index)
             if (end !in index + 1..index + 6 || ++count > 86_400) throw UnsupportedLiveWindow()
+            if (count % 256 == 0) document.checkBudget()
             val duration = xml.substring(index, end).toLongOrNull() ?: throw UnsupportedLiveWindow()
             if (duration !in 100..60_000) throw UnsupportedLiveWindow()
             length += duration
@@ -111,9 +164,7 @@ internal class YouTubeDvr {
             var markers = 0
             while (xml.startsWith(" yt:cuepoint", index)) {
                 if (++markers > 8) throw UnsupportedLiveWindow()
-                index =
-                    cuepoint.matchAt(xml, index)?.range?.last?.plus(1)
-                        ?: throw UnsupportedLiveWindow()
+                index = afterCuepoint(xml, index + " yt:cuepoint".length)
             }
             if (!xml.startsWith("/>", index)) throw UnsupportedLiveWindow()
             index += 2
@@ -124,7 +175,7 @@ internal class YouTubeDvr {
         return length
     }
 
-    fun normalize(xml: String): String {
+    fun normalize(xml: String, document: DvrDocument = DvrDocument()): String {
         val head = xml.take(4096)
         if (
             !head.contains("yt:earliestMediaSequence=") ||
@@ -179,7 +230,7 @@ internal class YouTubeDvr {
             throw UnsupportedLiveWindow()
         val ingest = time("yt:segmentIngestTime")
         val response = time("yt:mpdResponseTime")
-        val span = timelineDuration(xml)
+        val span = timelineDuration(xml, document)
         val age = Duration.between(ingest, response).toMillis()
         val origin = firstOffset ?: pto
         val epoch = firstIngest ?: ingest

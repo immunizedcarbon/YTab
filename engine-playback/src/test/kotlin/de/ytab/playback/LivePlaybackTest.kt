@@ -4,6 +4,7 @@ import de.ytab.core.Video
 import de.ytab.youtube.Streams
 import de.ytab.youtube.Subtitle
 import de.ytab.youtube.Track
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -104,6 +105,59 @@ class LivePlaybackTest {
         assertTrue(initial.contains("""<S t="86400000" d="5000"/>"""))
         assertTrue(shifted.contains("""<S t="86405000" d="5000" $marker/>"""))
         assertTrue(shifted.contains("""<SegmentURL media="sq/301"/>"""))
+    }
+
+    @Test
+    fun largeDvrTimelinesAcceptBoundedMarkersWithoutChangingTheirTimestamps() {
+        val marker = """yt:cuepointIdentifier="sample" yt:cuepointTimeOffset="0""""
+        val segment = """<S d="5000" $marker/>"""
+        val input = manifest(86400, 300, "00")
+            .replace("PT60S", "PT43200S")
+            .replace("T10:01:00", "T22:00:00")
+            .replace("""<S d="5000"/>""", segment.repeat(720))
+        val dvr = YouTubeDvr()
+        val normalized = dvr.normalize(input)
+        assertTrue(normalized.contains("""<S t="86400000" d="5000" $marker/>"""))
+        dvr.checkIndex(300, 8640, 86_400_000_000L)
+        for (invalid in listOf(
+            """yt:cuepoint="x"""",
+            """yt:cuepointName="unclosed""",
+            """yt:cuepointName="<bad"""",
+            """yt:cuepointName="${"a".repeat(2049)}"""",
+            """yt:cuepointName="a" r="100"""",
+            List(9) { """yt:cuepointName="a"""" }.joinToString(" "),
+        )) {
+            assertThrows(UnsupportedLiveWindow::class.java) {
+                YouTubeDvr().normalize(input.replaceFirst(marker, invalid))
+            }
+        }
+    }
+
+    @Test
+    fun optionalDvrParsingStopsAtTheDeadlineAndEachRefreshGetsItsOwnBudget() {
+        var clock = 0L
+        val document = DvrDocument { clock }
+        val stream = document.input("data")
+        clock = 1_999_999_999L
+        assertEquals('d'.code, stream.read())
+        clock++
+        assertTrue(assertThrows(UnsupportedLiveWindow::class.java) { stream.read(ByteArray(2)) }.timedOut)
+        assertThrows(UnsupportedLiveWindow::class.java) { stream.read() }
+        assertDoesNotThrow { DvrDocument { clock }.checkBudget() }
+    }
+
+    @Test
+    fun liveStartupCanReuseHlsForDvrRejectionButNotForUnrelatedFailures() {
+        val current = NowPlaying(phase = Phase.Buffering)
+        val dvr = IOException(UnsupportedLiveWindow())
+        assertTrue(current.reuseLivePlaylist(ErrorKind.Network, dvr))
+        assertTrue(current.reuseLivePlaylist(ErrorKind.Source, UnsupportedLiveWindow(timedOut = true)))
+        assertTrue(current.reuseLivePlaylist(ErrorKind.Expired, IOException()))
+        assertFalse(current.copy(started = true).reuseLivePlaylist(ErrorKind.Expired, IOException()))
+        assertFalse(current.copy(renderedFrame = true).reuseLivePlaylist(ErrorKind.Expired, IOException()))
+        assertFalse(current.reuseLivePlaylist(ErrorKind.Network, IOException()))
+        assertFalse(current.reuseLivePlaylist(ErrorKind.RateLimit, dvr))
+        assertFalse(current.reuseLivePlaylist(ErrorKind.Unavailable, dvr))
     }
 
     @Test

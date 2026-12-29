@@ -20,6 +20,17 @@ class Youtube(context: Context, private val client: OkHttpClient = YoutubeHttp.c
         )
     private val resolver = StreamResolver(context.applicationContext, api)
 
+    // The local HLS relay validates every redirect before opening its next connection.
+    val relayClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .addInterceptor { chain ->
+                val request = chain.request().newBuilder().header("User-Agent", Client.Ios.userAgent)
+                chain.proceed(request.build())
+            }
+            .build()
+    }
+
     suspend fun livePage(selection: LiveSelection): VideoPage =
         withContext(Dispatchers.IO) {
             nextLiveBatch(catalog.livePage(selection), emptySet(), null, catalog::more)
@@ -48,8 +59,13 @@ class Youtube(context: Context, private val client: OkHttpClient = YoutubeHttp.c
     suspend fun about(channel: ChannelInfo): ChannelAbout =
         withContext(Dispatchers.IO) { catalog.about(channel) }
 
-    suspend fun search(query: String): VideoPage =
-        withContext(Dispatchers.IO) { catalog.search(query) }
+    suspend fun suggestions(query: String): List<String> =
+        withContext(Dispatchers.IO) { api.http.suggestions(query) }
+
+    suspend fun search(
+        query: String,
+        duration: SearchDuration = SearchDuration.ANY,
+    ): VideoPage = withContext(Dispatchers.IO) { catalog.search(query, duration) }
 
     suspend fun playlist(id: String): VideoPage =
         withContext(Dispatchers.IO) { catalog.playlist(id) }

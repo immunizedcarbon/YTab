@@ -70,6 +70,8 @@ data class NowPlaying(
             if (local != null || item.video.id != video?.id || item.live && item.hls == null)
                 return null
             return when (phase) {
+                // A local DASH-to-HLS switch leaves the receiver's HLS source unchanged.
+                Phase.Preparing -> item.takeIf { it.live }
                 Phase.Playing,
                 Phase.Paused,
                 Phase.Buffering,

@@ -21,7 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -357,7 +356,7 @@ private fun Header(vm: MainModel, owner: Screen, pager: PagerState?, menu: () ->
                 if (pager != null) Action(Icons.Default.Menu, R.string.menu, click = menu)
                 else Action(Icons.AutoMirrored.Filled.ArrowBack, R.string.back) { vm.back() }
                 if (page == Page.SEARCH) {
-                    val focus = remember { FocusRequester() }
+                    val focus = owner.searchFocus
                     val keyboard = LocalSoftwareKeyboardController.current
                     BasicTextField(
                         vm.query,
@@ -383,7 +382,7 @@ private fun Header(vm: MainModel, owner: Screen, pager: PagerState?, menu: () ->
                             }
                         },
                     )
-                    LaunchedEffect(Unit) { if (vm.query.text.isBlank()) focus.requestFocus() }
+                    LaunchedEffect(focus) { if (vm.query.text.isBlank()) focus.requestFocus() }
                     Action(Icons.Default.Close, R.string.clear) {
                         vm.query.clearText()
                         focus.requestFocus()

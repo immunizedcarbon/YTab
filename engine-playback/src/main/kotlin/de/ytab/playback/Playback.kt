@@ -26,6 +26,11 @@ internal suspend fun Streams.startPosition(current: NowPlaying, resume: suspend 
         else -> resume() ?: current.position
     }
 
+// Loss of app access during backoff defers the already budgeted retry. Preserve any pause
+// or headset removal that occurred while waiting.
+internal fun NowPlaying.afterRetryDelay(online: Boolean): NowPlaying =
+    if (phase is Phase.Recovering && !online) copy(phase = Phase.WaitingForNetwork) else this
+
 /** Check power, metering and temperature at most once per automatic selection. */
 internal inline fun List<Track>.initialPicture(height: Int, mayPreload: () -> Boolean): Track? {
     if (isEmpty()) return null
@@ -261,8 +266,14 @@ internal constructor(
         resolveJob =
             scope.launch(start = CoroutineStart.LAZY) {
                 delay(wait)
+                // Replacing a failed DASH source must follow Media3's final IDLE callbacks.
+                if (cached != null && now.phase == Phase.Preparing) yield()
                 try {
                     refreshOptions()
+                    if (wait > 0) {
+                        current.update { it.afterRetryDelay(device.online) }
+                        if (now.phase == Phase.WaitingForNetwork) return@launch
+                    }
                     val result = cached ?: deps.youtube.resolve(video.id)
                     ensureActive()
                     val qualities = availableQualities(result)
@@ -481,10 +492,22 @@ internal constructor(
         player.pause()
     }
 
+    /** A headset or system command specifies an intent even while no decoder is running. */
+    internal fun setPendingPlay(play: Boolean) {
+        if (visit == null || cast.active) return
+        when (now.phase.pendingCommand(play)) {
+            PendingCommand.Pause -> pauseLocal()
+            PendingCommand.PlayWhenReady -> startWhenReady = true
+            PendingCommand.Retry -> toggle()
+            null -> return
+        }
+    }
+
     /** Window visibility follows the service across queue advances and pending resolutions. */
     fun setVideoVisible(visible: Boolean) {
         if (videoVisible == visible) return
         videoVisible = visible
+        updateLiveRefresh()
         if (cast.active || now.audioOnly || player.currentMediaItem == null) return
         // A visibility change must never rebuild the source or change the audio sink.
         val parameters = player.trackSelectionParameters
@@ -495,6 +518,29 @@ internal constructor(
                 parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled).build()
         }
         refreshPreload()
+    }
+
+    private fun updateLiveRefresh() {
+        val refresh = sources.playlists ?: return
+        if (visit == null || player.playbackState == Player.STATE_IDLE || cast.active) return
+        val paused = !player.playWhenReady && player.playbackState == Player.STATE_READY
+        val defer = paused && now.deferLiveUpdates(videoVisible)
+        refresh.defer(defer)
+        if (defer) progressJob?.cancel()
+        else if (paused && now.streams?.live == true && progressJob?.isActive != true)
+            progressJob = trackProgress()
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (sources.playlists == null) return
+        if (
+            events.containsAny(
+                Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED,
+            )
+        ) updateLiveRefresh()
     }
 
     fun playInBackground() {
@@ -869,13 +915,23 @@ internal constructor(
             streams?.live == true &&
                 error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
         if (
-            streams?.live == true &&
+            preferLiveDash &&
+                streams?.live == true &&
                 streams.hls != null &&
                 streams.dash != null &&
                 cause.automaticRetry &&
                 !windowExpired
-        )
+        ) {
             preferLiveDash = false
+            // Both URLs came from the same player response. A rejected DVR timeline or
+            // initial DASH segment does not invalidate the separate live HLS playlist.
+            if (now.reuseLivePlaylist(cause, error)) {
+                current.update { it.copy(phase = Phase.Preparing, playing = false) }
+                endpoint.replacing(now)
+                resolve(cached = streams)
+                return
+            }
+        }
         recover(cause, windowExpired)
     }
 

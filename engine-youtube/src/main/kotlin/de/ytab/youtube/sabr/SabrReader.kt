@@ -1,7 +1,6 @@
 package de.ytab.youtube.sabr
 
 import de.ytab.youtube.FormatChangedException
-import de.ytab.youtube.YoutubeHttp
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -133,8 +132,6 @@ internal class SabrReader(
         }
         // A pending challenge initially returns valid media, then just backoff policies.
         // Obtain the proof while those first seconds are still buffered.
-        YoutubeHttp.lastSabrStatus =
-            "${state.session.client.name} protection=${state.protection} endMs=${state.positionMs} empty=$emptyResponses"
         val pending =
             state.protection == 2 &&
                 state.session.token == null &&
@@ -158,32 +155,10 @@ internal class SabrReader(
         }
         state.reload?.let { token ->
             if (++refreshes > 2) throw IOException("SABR refresh exhausted")
-            val fresh =
-                try {
-                    reload(state.session, token)
-                } catch (e: IOException) {
-                    YoutubeHttp.lastSabrStatus =
-                        "Refresh failed ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}"
-                    throw e
-                }
+            val fresh = reload(state.session, token)
             val next =
                 fresh.renditions.firstOrNull { it.track.cacheKey == state.selected.track.cacheKey }
             if (next == null || next.track.length != state.selected.track.length) {
-                val alternatives =
-                    fresh.renditions
-                        .filter { it.audio == state.selected.audio }
-                        .map { it.track.itag }
-                        .distinct()
-                        .take(32)
-                val old = state.selected.track.itag
-                val cause =
-                    when {
-                        old !in alternatives -> "absent"
-                        next == null -> "identity"
-                        else -> "length"
-                    }
-                YoutubeHttp.lastSabrStatus =
-                    "Format changed itag=$old cause=$cause choices=$alternatives"
                 throw FormatChangedException()
             }
             if (state.session.client.id != fresh.client.id) state.resetClient()

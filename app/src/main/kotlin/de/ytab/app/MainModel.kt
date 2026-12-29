@@ -51,7 +51,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         graph.settings.options.stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
-            Options(searchHistory = false),
+            Options(searchHistory = false, searchAsYouType = false),
         )
     internal val progress = VisibleProgress(dao)
     val groups = graph.groups.observe().onStart { graph.settings.ready() }.state(emptyMap())
@@ -155,50 +155,47 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         }
 
     private var detailRequest: Job? = null
-    private var cachedFacts: Pair<String, VideoFacts>? = null
-    private var detailId: String? = null
+    private val watchPages = WatchPages()
+    private val activeOnlineId
+        get() = session.value?.state?.value?.takeIf { it.local == null }?.video?.id
+
     var detailsLoading by mutableStateOf(false)
         private set
 
-    var details by mutableStateOf<VideoDetails?>(null)
-        private set
+    val details get() = watchPages.current?.details
 
     fun loadDetails(id: String) {
         // The queue may have advanced while this window was stopped.
         val shown = preview?.page ?: session.value?.state?.value ?: return
         if (!expanded || shown.local != null || shown.video?.id != id) return
-        if (detailId == id && (details != null || detailRequest?.isActive == true)) return
+        if (watchPages.current?.id == id && (details != null || detailRequest?.isActive == true)) return
         detailRequest?.cancel()
-        detailId = id
-        details = null
-        detailsLoading = true
+        val page = watchPages.select(id, activeOnlineId)
+        detailsLoading = page.details == null
+        if (!detailsLoading) return
         detailRequest = viewModelScope.launch {
             try {
                 val result = graph.youtube.details(id)
                 ensureActive()
-                details = result
+                page.details = result
                 avatars.remember(result.channelId, result.avatar)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // The player response still contains the author, view count and description.
             } finally {
-                if (detailId == id && isActive) detailsLoading = false
+                if (watchPages.current === page && isActive) detailsLoading = false
             }
         }
     }
 
     /** One successful lookup per title, shared by the phone pager and tablet layout. */
     internal suspend fun videoFacts(id: String): VideoFacts? {
-        cachedFacts
-            ?.takeIf { it.first == id }
-            ?.let {
-                return it.second
-            }
+        watchPages[id]?.facts?.let { return it }
         return try {
             val result = graph.youtube.videoFacts(id)
             currentCoroutineContext().ensureActive()
-            if (detailId == id) cachedFacts = id to result
+            watchPages[id]?.facts = result
             result
         } catch (e: CancellationException) {
             throw e
@@ -207,7 +204,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         }
     }
 
-    fun metadata(id: String): VideoDetails? = details.takeIf { detailId == id }
+    fun metadata(id: String): VideoDetails? = watchPages[id]?.details
 
     private var reload: Job? = null
     private var pending: Job? = null
@@ -219,8 +216,11 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             val pages = saved.restoredPages()
             history.addAll(pages.dropLast(1).map { Route(it) })
             screen = Screen(Route(pages.last()))
-            if (current.page == Page.SEARCH)
-                query.setTextAndPlaceCursorAtEnd(saved.getString("query").orEmpty())
+            if (current.page == Page.SEARCH) {
+                val draft = saved.getString("query").orEmpty()
+                screen.restoredDraft = draft.trim()
+                query.setTextAndPlaceCursorAtEnd(draft)
+            }
         }
         state.setSavedStateProvider("navigation") {
             navigationState(history, current, query.text, options.value.searchHistory)
@@ -236,6 +236,11 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         viewModelScope.launch {
             playing
                 .onEach { item ->
+                    watchPages.retain(activeOnlineId, preview?.video?.id)
+                    if (detailsLoading && watchPages.current == null) {
+                        detailRequest?.cancel()
+                        detailsLoading = false
+                    }
                     // Android can stop playback while this screen is in the background.
                     if (item.video == null && preview == null && session.value?.state?.value?.video == null) {
                         full = false
@@ -266,7 +271,16 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
     fun go(page: Page) = navigate(Route(page))
 
     fun navigate(route: Route, remember: Boolean = true) {
-        if (remember) history.recordDeparture(current, route)
+        if (remember) {
+            // Returning from a preview's channel should show the results that opened it.
+            val from =
+                if (
+                    current.page == Page.SEARCH && route.page == Page.CHANNEL &&
+                        screen.searchTerm == query.text.toString().trim()
+                ) current.copy(key = screen.searchTerm)
+                else current
+            history.recordDeparture(from, route)
+        }
         pending?.cancel()
         expanded = false
         full = false
@@ -315,8 +329,8 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             channelPages.load(route.tab, force)
             return
         }
-        if (route.page != Page.PLAYLIST && (route.page != Page.SEARCH || route.key.isBlank()))
-            return
+        val term = screen.searchTerm
+        if (route.page != Page.PLAYLIST && (route.page != Page.SEARCH || term.isBlank())) return
         if (route.page == Page.PLAYLIST && route.remote.isEmpty()) {
             val owner = screen
             owner.remote = Results(loading = true)
@@ -333,7 +347,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             try {
                 val yt = graph.youtube
                 val result =
-                    if (route.page == Page.SEARCH) yt.search(route.key)
+                    if (route.page == Page.SEARCH) yt.search(term, route.duration)
                     else yt.playlist(route.remote)
                 ensureActive()
                 if (
@@ -397,7 +411,46 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             if (graph.settings.currentOptions().searchHistory)
                 dao.addSearches(listOf(SearchEntry(term, System.currentTimeMillis())))
         }
-        navigate(Route(Page.SEARCH, term), current.page != Page.SEARCH)
+        if (current.page != Page.SEARCH) {
+            navigate(Route(Page.SEARCH, term))
+            return
+        }
+        if (term != query.text.toString()) query.setTextAndPlaceCursorAtEnd(term)
+        screen.restoredDraft = null
+        screen.route = current.copy(key = term)
+        loadSearch(term)
+    }
+
+    private fun loadSearch(term: String) {
+        if (!screen.needsSearch(term)) return
+        screen.searchTerm = term
+        screen.remote = Results()
+        refresh(false)
+    }
+
+    internal fun previewSearch(owner: Screen, term: String) {
+        if (screen === owner && query.text.toString().trim() == term && !expanded)
+            loadSearch(term)
+    }
+
+    internal fun cancelSearchPreview(owner: Screen) {
+        if (screen !== owner || owner.searchTerm == current.key) return
+        if (results.loading || results.extending) {
+            reload?.cancel()
+            if (results.loading) {
+                owner.searchTerm = ""
+                owner.remote = Results()
+            } else owner.remote = results.copy(extending = false)
+        }
+    }
+
+    internal fun changeSearchDuration(duration: SearchDuration) {
+        if (current.page != Page.SEARCH || duration == current.duration) return
+        screen.route = current.copy(duration = duration)
+        // A different draft may still be waiting for its debounce interval.
+        if (screen.searchTerm != query.text.toString().trim()) screen.searchTerm = ""
+        screen.remote = Results()
+        refresh(false)
     }
 
     fun acceptLink(text: String): Boolean {
@@ -444,7 +497,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         }
     }
 
-    /** Only an explicit playback action can commit an inspected title to the media session. */
+    /** An explicit action starts the inspected title. Audio mode keeps the open page in place. */
     internal fun startPreview(
         selection: VideoPreview,
         background: Boolean = false,
@@ -454,7 +507,6 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         if (selection !== preview) return
         val player = session.value ?: return
         pending?.cancel()
-        preview = null
         // Android may already have advanced the queue to this title while its page was open.
         val active = player.state.value
         if (autoplay && active.selectVideo(selection.video, offset, background, player.cast.active) ==
@@ -468,10 +520,8 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
         } else {
             player.open(selection.video, offset, background, autoplay = autoplay, portrait = selection.portrait)
         }
-        if (background) {
-            full = false
-            expanded = false
-        }
+        // Keep the inspected page through the outgoing player's final position update.
+        preview = null
     }
 
     fun playPlaylist(background: Boolean) = withPlaylist { initial ->
@@ -528,8 +578,7 @@ class MainModel(private val app: Application, state: SavedStateHandle) : Android
             val media = if (file.videoItag == null) LocalMedia.Audio else LocalMedia.Video
             val player = session.filterNotNull().first()
             detailRequest?.cancel()
-            detailId = null
-            details = null
+            watchPages.retain(null, null)
             detailsLoading = false
             castPicker.close()
             full = false

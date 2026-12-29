@@ -265,6 +265,32 @@ class FeedTest {
     }
 
     @Test
+    fun repeatedSwipeUsesCompletionTimeWithoutExtendingOtherChannels() = runBlocking {
+        var time = 0L
+        val requests = mutableListOf<String>()
+        val feed =
+            Feed(
+                request = { request ->
+                    val channel = requireNotNull(request.url.queryParameter("channel_id"))
+                    requests.add(channel)
+                    if (requests.size == 2) time += 24_000_000_000L
+                    rss(if (channel == first) "abcdefghijk" else "zyxwvutsrqp")
+                },
+                fallback = { error("Unexpected fallback") },
+                clock = { time },
+            )
+        val ids = listOf(first, second)
+        assertEquals(ids.toSet(), feed.updates(ids, force = true).last().refreshed)
+        time += 7_000_000_000L
+        assertEquals(ids.toSet(), feed.updates(ids, force = true).single().refreshed)
+        assertEquals(2, requests.size)
+        time += 3_000_000_000L
+        assertEquals(setOf(first), feed.updates(listOf(first), force = true).last().refreshed)
+        assertEquals(ids.toSet(), feed.updates(ids, force = true).last().refreshed)
+        assertEquals(listOf(first, second), requests.drop(2))
+    }
+
+    @Test
     fun staleVideosDoNotCountAsRefreshedSubscriptions() = runBlocking {
         var failSecond = false
         val feed =
@@ -283,6 +309,8 @@ class FeedTest {
         assertEquals(2, partial.page.videos.size)
         assertEquals(1, partial.failed)
         assertEquals(setOf(first), partial.refreshed)
+        failSecond = false
+        assertEquals(ids.toSet(), feed.updates(ids, force = true).last().refreshed)
     }
 
     @Test
@@ -331,6 +359,60 @@ class FeedTest {
         assertEquals(clip, next.page.videos.single().id)
         assertEquals(2, schedules)
         assertEquals(1, uploads)
+    }
+
+    @Test
+    fun dnsFailureDuringChannelFallbackStopsTheRound() = runBlocking {
+        var started = 0
+        var fallbacks = 0
+        val feed =
+            Feed(
+                request = {
+                    if (++started == 1) throw HttpFailure(503)
+                    awaitCancellation()
+                },
+                fallback = {
+                    fallbacks++
+                    throw java.net.UnknownHostException()
+                },
+            )
+        val ids = List(8) { "UC" + it.toString().padStart(22, '0') }
+        val result = withTimeout(2000) { feed.updates(ids).last() }
+        assertTrue(result.done && !result.rateLimited)
+        assertTrue(started in 1..4)
+        assertEquals(1, fallbacks)
+        assertEquals(ids.size, result.failed)
+        assertTrue(result.refreshed.isEmpty())
+    }
+
+    @Test
+    fun lostRouteDuringScheduleStopsTheRoundButKeepsCheckedUploads() = runBlocking {
+        var started = 0
+        var schedules = 0
+        val feed =
+            Feed(
+                request = {
+                    started++
+                    if (it.url.queryParameter("channel_id") == first) rss("abcdefghijk")
+                    else awaitCancellation()
+                },
+                fallback = { error("Unexpected fallback") },
+                broadcasts = {
+                    if (++schedules == 1) throw java.net.NoRouteToHostException()
+                    VideoPage(emptyList())
+                },
+                clock = { 0L },
+            )
+        val result = withTimeout(2000) { feed.updates(listOf(first, second), force = true).last() }
+        assertTrue(result.done && !result.rateLimited)
+        assertEquals(2, result.checked)
+        assertEquals(1, result.failed)
+        assertEquals(setOf(first), result.refreshed)
+        assertEquals("abcdefghijk", result.page.videos.single().id)
+        val requests = started
+        withTimeout(2000) { feed.updates(listOf(first), force = true).last() }
+        assertEquals(requests, started)
+        assertEquals(2, schedules)
     }
 
     @Test

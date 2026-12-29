@@ -1,6 +1,5 @@
 package de.ytab.cast
 
-import de.ytab.youtube.YoutubeHttp
 import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
@@ -8,35 +7,38 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import okhttp3.Call
 import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okio.BufferedSource
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
+
+private enum class RelayResource { Playlist, Segment }
+
+private fun HttpUrl.allowedMediaOrigin() =
+    isHttps && port == 443 && username.isEmpty() && password.isEmpty() &&
+        (host.endsWith(".googlevideo.com") || host.endsWith(".youtube.com") || host == "youtube.com")
 
 /** A receiver can address only URLs previously supplied in a verified YouTube playlist. */
 internal class HlsRelay(
     private val base: String,
     private val prefix: String,
+    private val client: OkHttpClient,
     private val legacyCast: Boolean = false,
 ) : Closeable {
     private val paths = LinkedHashMap<String, HttpUrl>(64, 0.75f, true)
     private val next = AtomicLong()
     private val active = ConcurrentHashMap.newKeySet<Call>()
-    private val client by lazy { YoutubeHttp.client.newBuilder().followRedirects(false).build() }
     @Volatile private var closed = false
+
+    init {
+        require(!client.followRedirects)
+    }
 
     @Synchronized
     fun register(url: HttpUrl, playlist: Boolean = true): String {
-        val host = url.host
-        require(
-            url.isHttps &&
-                url.port == 443 &&
-                url.username.isEmpty() &&
-                url.password.isEmpty() &&
-                (host.endsWith(".googlevideo.com") ||
-                    host.endsWith(".youtube.com") ||
-                    host == "youtube.com")
-        )
+        require(url.allowedMediaOrigin())
         val ext =
             when {
                 playlist || url.encodedPath.endsWith(".m3u8", true) -> ".m3u8"
@@ -108,56 +110,80 @@ internal class HlsRelay(
 
     fun serve(path: String, method: String, range: RelayRange?, common: String, out: OutputStream) {
         val target = synchronized(this) { paths[path] } ?: return
-        val playlist = path.endsWith(".m3u8")
+        val resource = if (path.endsWith(".m3u8")) RelayResource.Playlist else RelayResource.Segment
         val request =
             Request.Builder()
                 .url(target)
                 .apply {
                     // A receiver's offsets refer to the rewritten playlist, never the original.
-                    if (!playlist && range != null) header("Range", range.header)
+                    if (resource == RelayResource.Segment && range != null) header("Range", range.header)
                 }
                 .build()
-        val call = client.newCall(request)
-        active.add(call)
-        try {
-            if (closed) return
-            call.execute().use { reply ->
-                if (!reply.isSuccessful) throw IOException("HLS ${reply.code}")
-                val body = reply.body
-                val type = body.contentType()?.toString().orEmpty()
-                if (
-                    playlist ||
-                        type.contains("mpegurl", true) ||
-                        body.source().rangeEquals(0, playlistStart)
-                ) {
-                    if (reply.code != 200 || body.source().request(2_097_153))
-                        throw IOException("Invalid HLS playlist response")
-                    val bytes = rewrite(body.string(), target)
-                    return out.serveBytes(method, common, range, bytes.size.toLong(), MIME) {
-                        start,
-                        length ->
-                        out.write(bytes, start.toInt(), length.toInt())
-                    }
+        fetch(request) { reply -> forward(reply, resource, method, range, common, out) }
+    }
+
+    // CDN redirects are common on live segments. Validate each hop before making a request,
+    // close the previous response first and keep the final call cancellable while streaming.
+    private inline fun fetch(initial: Request, deliver: (Response) -> Unit) {
+        var request = initial
+        for (hop in 0..MAX_REDIRECTS) {
+            val call = client.newCall(request)
+            active.add(call)
+            try {
+                if (closed) return
+                call.execute().use { reply ->
+                    if (reply.isSuccessful) return deliver(reply)
+                    if (!reply.isRedirect || hop == MAX_REDIRECTS) throw IOException("HLS ${reply.code}")
+                    val next = reply.header("Location")?.let(request.url::resolve)
+                    if (next == null || !next.allowedMediaOrigin() || next == request.url)
+                        throw IOException("Invalid HLS redirect")
+                    request = request.newBuilder().url(next).build()
                 }
-                val length = body.contentLength()
-                val segmentType = segmentMime(type, body.source())
-                val header = buildString {
-                    append("HTTP/1.1 ")
-                        .append(if (reply.code == 206) "206 Partial Content" else "200 OK")
-                        .append("\r\n")
-                    append(common)
-                    append("Content-Type: ").append(segmentType).append("\r\n")
-                    if (length >= 0) append("Content-Length: $length\r\n")
-                    reply.header("Content-Range")?.let { append("Content-Range: $it\r\n") }
-                    append("\r\n")
-                }
-                out.write(header.toByteArray())
-                if (method == "GET") body.byteStream().copyTo(out)
-                out.flush()
+            } finally {
+                active.remove(call)
             }
-        } finally {
-            active.remove(call)
         }
+    }
+
+    private fun forward(
+        reply: Response,
+        resource: RelayResource,
+        method: String,
+        range: RelayRange?,
+        common: String,
+        out: OutputStream,
+    ) {
+        val body = reply.body
+        val type = body.contentType()?.toString().orEmpty()
+        if (
+            resource == RelayResource.Playlist ||
+                type.contains("mpegurl", true) ||
+                body.source().rangeEquals(0, playlistStart)
+        ) {
+            if (reply.code != 200 || body.source().request(2_097_153))
+                throw IOException("Invalid HLS playlist response")
+            val bytes = rewrite(body.string(), reply.request.url)
+            return out.serveBytes(method, common, range, bytes.size.toLong(), MIME) {
+                start,
+                length ->
+                out.write(bytes, start.toInt(), length.toInt())
+            }
+        }
+        val length = body.contentLength()
+        val segmentType = segmentMime(type, body.source())
+        val header = buildString {
+            append("HTTP/1.1 ")
+                .append(if (reply.code == 206) "206 Partial Content" else "200 OK")
+                .append("\r\n")
+            append(common)
+            append("Content-Type: ").append(segmentType).append("\r\n")
+            if (length >= 0) append("Content-Length: $length\r\n")
+            reply.header("Content-Range")?.let { append("Content-Range: $it\r\n") }
+            append("\r\n")
+        }
+        out.write(header.toByteArray())
+        if (method == "GET") body.byteStream().copyTo(out)
+        out.flush()
     }
 
     override fun close() {
@@ -167,6 +193,7 @@ internal class HlsRelay(
 
     companion object {
         const val MIME = "application/vnd.apple.mpegurl"
+        private const val MAX_REDIRECTS = 4
         private const val STREAM = "#EXT-X-STREAM-INF:"
         private val playlistStart = "#EXTM3U".encodeUtf8()
         private val tsSync = ByteString.of(0x47)

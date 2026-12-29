@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -86,6 +87,20 @@ class CastTest {
             assertEquals(-1, media.getValue("duration").jsonPrimitive.int)
             assertFalse(link.lastLoad.containsKey("currentTime"))
             assertEquals(true, google.playing())
+        } finally {
+            google.release(true)
+        }
+    }
+
+    @Test
+    fun liveLoadCanConfirmThePendingSessionWhenTheReadyMessageIsMissing() = runBlocking {
+        val link = FakeReceiver(waitForStatus = true)
+        val google = GoogleCast(link)
+        try {
+            withTimeout(5_000) { google.load("live", HlsRelay.MIME, "", 0, isLive = true) }
+            assertEquals(1, link.loads)
+            assertEquals(true, google.playing())
+            assertTrue(link.commands.isEmpty())
         } finally {
             google.release(true)
         }
@@ -258,7 +273,10 @@ class CastTest {
     }
 }
 
-private class FakeReceiver(private val deferLaunch: Boolean = false) : CastLink {
+private class FakeReceiver(
+    private val deferLaunch: Boolean = false,
+    private val waitForStatus: Boolean = false,
+) : CastLink {
     private lateinit var receive: (String, String, JsonObject) -> Unit
     lateinit var disconnect: () -> Unit
         private set
@@ -290,9 +308,13 @@ private class FakeReceiver(private val deferLaunch: Boolean = false) : CastLink 
             currentId = id
             // Only the first status echoes the request ID.
             notifyMedia(id, "BUFFERING", body.getValue("requestId").jsonPrimitive.int)
+            if (waitForStatus) return
             if (body.getValue("autoplay").jsonPrimitive.boolean) playing(id)
             else notifyMedia(id, "PAUSED")
         }
+        if (waitForStatus && type == "GET_STATUS" && destination == "transport" &&
+            body["mediaSessionId"]?.jsonPrimitive?.int == currentId
+        ) playing(id)
         if (type in setOf("PLAY", "PAUSE", "SEEK", "STOP"))
             commands.add(type to body.getValue("mediaSessionId").jsonPrimitive.int)
     }

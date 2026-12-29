@@ -1,17 +1,88 @@
 package de.ytab.cast
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol as HttpProtocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class RelayTest {
+    private val client = OkHttpClient.Builder().followRedirects(false).build()
+
+    private fun relay(respond: (Request) -> Response): HlsRelay {
+        val fake = client.newBuilder().addInterceptor { respond(it.request()) }.build()
+        return HlsRelay("http://receiver.test", "/live", fake)
+    }
+
+    private fun Request.reply(code: Int, body: String = "", location: String? = null) =
+        Response.Builder()
+            .request(this)
+            .protocol(HttpProtocol.HTTP_1_1)
+            .code(code)
+            .message("test")
+            .apply { if (location != null) header("Location", location) }
+            .body(body.toResponseBody())
+            .build()
+
+    @Test
+    fun liveRedirectsKeepRangesAndResolveSegmentsAgainstTheFinalPlaylist() {
+        val requests = mutableListOf<Request>()
+        val relay = relay { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/main" -> request.reply(302, location = "https://cdn.googlevideo.com/dir/index")
+                "/dir/index" -> request.reply(200, "#EXTM3U\n#EXTINF:2,\npart.ts")
+                "/dir/part.ts" -> request.reply(307, location = "/edge/part.ts")
+                else -> request.reply(206, "segment")
+            }
+        }
+        val url = relay.register("https://example.googlevideo.com/main".toHttpUrl())
+        val out = ByteArrayOutputStream()
+        relay.serve(url.toHttpUrl().encodedPath, "GET", null, "", out)
+        val part = out.toString(Charsets.UTF_8).lineSequence().last().toHttpUrl()
+        assertEquals("receiver.test", part.host)
+        out.reset()
+        relay.serve(part.encodedPath, "GET", RelayRange.parse("bytes=7-13"), "", out)
+        assertTrue(out.toString(Charsets.UTF_8).endsWith("\r\n\r\nsegment"))
+        assertEquals(listOf("/main", "/dir/index", "/dir/part.ts", "/edge/part.ts"),
+            requests.map { it.url.encodedPath })
+        assertEquals(listOf(null, null, "bytes=7-13", "bytes=7-13"), requests.map { it.header("Range") })
+        assertTrue(requests.drop(1).all { it.url.host == "cdn.googlevideo.com" })
+    }
+
+    @Test
+    fun redirectTargetsAreCheckedBeforeTheNextRequestAndCyclesAreBounded() {
+        for (next in listOf("http://cdn.googlevideo.com/x", "https://cdn.googlevideo.com:8443/x",
+            "//cdn.googlevideo.com.example.org/x", "//user@cdn.googlevideo.com/x", "//127.0.0.1/x",
+            "/main", null)) {
+            var calls = 0
+            val relay = relay { request -> calls++; request.reply(302, location = next) }
+            val path = relay.register("https://example.googlevideo.com/main".toHttpUrl()).toHttpUrl()
+            assertThrows(IOException::class.java) {
+                relay.serve(path.encodedPath, "GET", null, "", ByteArrayOutputStream())
+            }
+            assertEquals(1, calls)
+        }
+        var calls = 0
+        val relay = relay { request -> request.reply(302, location = "/part" + ++calls) }
+        val path = relay.register("https://example.googlevideo.com/main".toHttpUrl()).toHttpUrl()
+        assertThrows(IOException::class.java) {
+            relay.serve(path.encodedPath, "GET", null, "", ByteArrayOutputStream())
+        }
+        assertEquals(5, calls)
+    }
+
     @Test
     fun extensionlessPlaylistsUseLocalUrlsAndLocalByteOffsets() {
         val base = "http://192.168.10.12:10000"
         val origin = "https://example.googlevideo.com/master".toHttpUrl()
-        val relay = HlsRelay(base, "/session/live")
+        val relay = HlsRelay(base, "/session/live", client)
         assertTrue(relay.register(origin).endsWith(".m3u8"))
         val master =
             relay.rewrite(
@@ -72,7 +143,7 @@ class RelayTest {
             medium
             """
                 .trimIndent()
-        val cast = HlsRelay(base, "/live", legacyCast = true)
+        val cast = HlsRelay(base, "/live", client, legacyCast = true)
         val filtered = cast.rewrite(master, origin).decodeToString()
         assertTrue(filtered.contains("426x240"))
         assertTrue(filtered.contains("1280x720"))
@@ -81,7 +152,7 @@ class RelayTest {
             listOf("$base/live/1.m3u8", "$base/live/2.m3u8"),
             filtered.lines().filterNot { it.startsWith('#') },
         )
-        val other = HlsRelay(base, "/live").rewrite(master, origin).decodeToString()
+        val other = HlsRelay(base, "/live", client).rewrite(master, origin).decodeToString()
         assertTrue(other.contains("1920x1080"))
         val unknown = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nvideo"
         assertTrue(cast.rewrite(unknown, origin).decodeToString().contains("BANDWIDTH=700000"))

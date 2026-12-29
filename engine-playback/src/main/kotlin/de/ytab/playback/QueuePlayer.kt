@@ -23,6 +23,32 @@ internal fun sessionCommands() =
             Player.COMMAND_STOP,
         )
 
+// On failure ExoPlayer enters IDLE with the failed source still installed. Keep an existing
+// session under Playback's control so Android Play cannot call prepare() on that source.
+internal fun Phase.holdSession(replacing: Boolean): Boolean =
+    when (this) {
+        Phase.Resolving,
+        Phase.Preparing -> replacing
+        is Phase.Recovering,
+        Phase.WaitingForNetwork,
+        is Phase.Failed -> true
+        else -> false
+    }
+
+internal enum class PendingCommand {
+    Pause,
+    PlayWhenReady,
+    Retry,
+}
+
+internal fun Phase.pendingCommand(play: Boolean): PendingCommand? =
+    when {
+        !play -> PendingCommand.Pause
+        this !is Phase.Failed -> PendingCommand.PlayWhenReady
+        reason.manualRetry -> PendingCommand.Retry
+        else -> null
+    }
+
 /**
  * The decoder owns one source at a time. Expose one additional window to MediaSession so that both
  * Android's skip action and Media3's hasNextMediaItem() describe the actual queue. Never resolve
@@ -50,41 +76,44 @@ internal class QueuePlayer(
 
     fun update(now: NowPlaying) {
         val following = now.queue.firstOrNull()
-        val loading =
-            if (
-                pending != null &&
-                    (now.phase == Phase.Resolving ||
-                        now.phase == Phase.Preparing ||
-                        now.phase is Phase.Recovering)
-            )
-                now
-            else null
-        if (next == following && pending == loading) return
-        pending = loading
+        val held =
+            now.takeIf {
+                it.video != null &&
+                    it.phase.holdSession(pending != null) &&
+                    (pending != null || !currentTimeline.isEmpty)
+            }
+        if (next == following && pending == held) return
+        pending = held
         next = following
         invalidateState()
     }
 
-    private fun buffering(now: NowPlaying): State {
+    private fun pendingState(now: NowPlaying): State {
         val video = checkNotNull(now.video)
+        val loading = now.phase !is Phase.Failed
+        val commands = sessionCommands()
+        if (now.phase.pendingCommand(play = true) == null) commands.remove(Player.COMMAND_PLAY_PAUSE)
         val item =
             MediaItemData.Builder(video.id)
                 .setMediaItem(video.sessionItem())
                 .setDurationUs(if (now.duration > 0) now.duration * 1000 else C.TIME_UNSET)
                 .build()
         return State.Builder()
-            .setAvailableCommands(sessionCommands().build())
+            .setAvailableCommands(commands.build())
             .setPlaylist(listOf(item))
             .setCurrentMediaItemIndex(0)
             .setContentPositionMs(now.position)
-            .setPlaybackState(Player.STATE_BUFFERING)
-            .setIsLoading(true)
-            .setPlayWhenReady(now.wantsPlayback, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackState(if (loading) Player.STATE_BUFFERING else Player.STATE_IDLE)
+            .setIsLoading(loading)
+            .setPlayWhenReady(
+                loading && now.wantsPlayback,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
             .build()
     }
 
     override fun getState(): State {
-        val state = pending?.let(::buffering) ?: super.getState()
+        val state = pending?.let(::pendingState) ?: super.getState()
         val commands =
             state.availableCommands
                 .buildUpon()

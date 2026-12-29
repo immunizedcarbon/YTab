@@ -3,7 +3,6 @@ package de.ytab.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -22,8 +21,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.network.HttpException
 import de.ytab.core.*
 import de.ytab.youtube.VideoStats
+import de.ytab.youtube.YoutubeLinks
 import java.text.DateFormat
 import java.util.Date
 
@@ -38,8 +39,9 @@ internal fun Browse(vm: MainModel, screen: Screen, page: Page) {
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .then(if (singleColumn) Modifier.wrapContentWidth().widthIn(max = 820.dp) else Modifier)
     ) {
-        key(page, screen.route.key, screen.route.remote) {
+        key(page, if (page == Page.SEARCH) screen else screen.route.key, screen.route.remote) {
             when (page) {
+                Page.SEARCH -> SearchScreen(vm, screen)
                 Page.CHANNEL -> FeedClock { ChannelScreen(vm, screen) }
                 Page.SUBSCRIPTIONS -> Subscriptions(vm)
                 Page.LISTS -> Playlists(vm)
@@ -78,22 +80,6 @@ internal fun Browse(vm: MainModel, screen: Screen, page: Page) {
 
 @Composable
 private fun RemoteList(vm: MainModel, screen: Screen, page: Page) {
-    if (page == Page.SEARCH && screen.route.key.isEmpty()) {
-        val options by vm.options.collectAsStateWithLifecycle()
-        if (options.searchHistory) {
-            val queries by vm.queries.collectAsStateWithLifecycle(emptyList())
-            FadingColumn {
-                items(queries) { term ->
-                    ListItem(
-                        content = { Text(term, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingContent = { Icon(Icons.Default.History, null) },
-                        modifier = Modifier.clickable { vm.search(term) },
-                    )
-                }
-            }
-        }
-        return
-    }
     val results = vm.resultsFor(screen, page)
     val pull = remember { mutableStateOf(false) }
     LaunchedEffect(results.loading, pull.value) {
@@ -140,13 +126,7 @@ private fun RemoteList(vm: MainModel, screen: Screen, page: Page) {
                                         }
                                     }
                                 else ->
-                                    Empty(
-                                        page,
-                                        when (page) {
-                                            Page.PLAYLIST -> R.string.empty_playlist
-                                            else -> R.string.empty_search
-                                        },
-                                    ) {
+                                    Empty(page, R.string.empty_playlist) {
                                         Action(Icons.Default.Refresh, R.string.refresh) {
                                             vm.refresh()
                                         }
@@ -219,17 +199,6 @@ private fun Videos(
         Modifier.fillMaxSize(),
         state = grid,
     ) {
-        if (page == Page.SEARCH) {
-            items(results.matches, key = { it.id }) { channel ->
-                ChannelRow(
-                    channel.name,
-                    channel.avatar,
-                    channel.subtitle,
-                    channel.description,
-                    onClick = { vm.navigate(Route(Page.CHANNEL, channel.id, channel.name)) },
-                )
-            }
-        }
         if (page == Page.PLAYLIST)
             item(span = { GridItemSpan(maxLineSpan) }) {
                 PlaylistActions(vm, results, linked = true)
@@ -248,11 +217,14 @@ private fun Videos(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 TextButton(vm::moreHistory) { Text(stringResource(R.string.load_more)) }
             }
-        if (results.next != null)
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                if (results.extending) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else TextButton(vm::more) { Text(stringResource(R.string.load_more)) }
-            }
+        moreResults(vm, results)
+    }
+}
+
+internal fun LazyGridScope.moreResults(vm: MainModel, results: Results) {
+    if (results.next != null) item(span = { GridItemSpan(maxLineSpan) }) {
+        if (results.extending) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else TextButton(vm::more) { Text(stringResource(R.string.load_more)) }
     }
 }
 
@@ -385,19 +357,38 @@ internal fun ShortCard(vm: MainModel, video: Video, stats: VideoStats?) {
     }
 }
 
+// A stale live thumbnail need not mean that the stream disappeared. Try one other
+// rendition only for a missing asset. Never fan out a network failure or rate limit.
+internal fun missingCover(id: String, primary: String, code: Int?): String? {
+    if ((code != 404 && code != 410) || !YoutubeLinks.videoPattern.matches(id)) return null
+    val high = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    return if (primary == high) "https://i.ytimg.com/vi/$id/mqdefault.jpg" else high
+}
+
+@Composable
+internal fun OnlineCover(video: Video, modifier: Modifier) {
+    val primary = video.thumbnail.ifBlank { "https://i.ytimg.com/vi/${video.id}/hqdefault.jpg" }
+    var alternate by remember(video.id, primary) { mutableStateOf<String?>(null) }
+    AsyncImage(
+        alternate ?: primary,
+        null,
+        modifier,
+        contentScale = ContentScale.Crop,
+        onError = { state ->
+            if (alternate == null) {
+                val status = (state.result.throwable as? HttpException)?.response?.code
+                alternate = missingCover(video.id, primary, status)
+            }
+        },
+    )
+}
+
 @Composable
 private fun VideoThumbnail(vm: MainModel, clip: Clip, stats: VideoStats?, modifier: Modifier) {
     val video = clip.video
     val start = stats?.scheduledMs
     Box(modifier.clip(VideoThumbnailShape).background(Color.DarkGray)) {
-        AsyncImage(
-            video.thumbnail.ifBlank {
-                "https://i.ytimg.com/vi/${video.id}/mqdefault.jpg"
-            },
-            null,
-            Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
+        OnlineCover(video, Modifier.fillMaxSize())
         // This can also mean members get early access. Always ask the player on open.
         if (stats?.membership == true)
             Row(

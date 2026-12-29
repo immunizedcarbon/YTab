@@ -11,9 +11,11 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import de.ytab.core.Video
@@ -52,13 +54,24 @@ internal class Sources(
 
     fun download(video: Video, uri: Uri, audio: Boolean): MediaSource {
         require(uri.scheme == "content" && uri.authority == "media")
+        playlists = null
         val type = if (audio) MimeTypes.AUDIO_MP4 else MimeTypes.VIDEO_MP4
         return downloads.createMediaSource(item(video, uri.toString(), type).build())
     }
 
     private val recorded by lazy { mediaSources(cache) }
+    // At 130 kbit/s Media3's default 1 MiB lets a track run ~65 s past the buffer target.
+    // Check every ~16 s of audio instead. This neither caps the buffer nor splits HTTP calls.
+    private val recordedAudio by lazy {
+        ProgressiveMediaSource.Factory(cache)
+            .setLoadErrorHandlingPolicy(policy)
+            .setContinueLoadingCheckIntervalBytes(256 * 1024)
+    }
+
     // A sliding HLS playlist or DASH manifest changes under the same URL.
     private val live by lazy { mediaSources(network) }
+    var playlists: LivePlaylistRefresh? = null
+        private set
 
     private val policy =
         object : DefaultLoadErrorHandlingPolicy(2) {
@@ -97,8 +110,10 @@ internal class Sources(
                 val limit = 6 * 1024 * 1024
                 val bytes = stream.readNBytes(limit + 1)
                 if (bytes.size > limit) throw UnsupportedLiveWindow()
-                val xml = window.normalize(bytes.decodeToString())
-                val parsed = parser.parse(uri, xml.byteInputStream())
+                val document = DvrDocument()
+                val xml = window.normalize(bytes.decodeToString(), document)
+                val parsed = parser.parse(uri, document.input(xml))
+                document.checkBudget()
                 if (!parsed.dynamic || parsed.periodCount != 1) throw UnsupportedLiveWindow()
                 val sets = parsed.getPeriod(0).adaptationSets
                 if (sets.isEmpty()) throw UnsupportedLiveWindow()
@@ -146,6 +161,7 @@ internal class Sources(
         subtitle: String?,
         preferDash: Boolean = false,
     ): MediaSource {
+        playlists = null
         val sources = if (streams.live) live else recorded
         val metadata = streams.video
         val captions =
@@ -162,11 +178,15 @@ internal class Sources(
                 }
         fun primary(item: MediaItem) =
             sources.createMediaSource(item.buildUpon().setSubtitleConfigurations(captions).build())
+        fun audioSource(selected: Track): MediaSource {
+            val item = track(metadata, selected)
+            return if (streams.live) live.createMediaSource(item)
+            else recordedAudio.createMediaSource(item)
+        }
         return when {
             streams.live && streams.hls != null && streams.useDash(preferDash) ->
                 dvr(metadata, requireNotNull(streams.dash))
-            !streams.live && audioOnly && audio != null ->
-                sources.createMediaSource(track(metadata, audio))
+            !streams.live && audioOnly && audio != null -> audioSource(audio)
             !streams.live && video != null && audio != null ->
                 // Align period offsets and stop at the shorter track. Sample timestamps still
                 // come from the individual containers and are rendered against one player clock.
@@ -174,18 +194,24 @@ internal class Sources(
                     true,
                     true,
                     primary(track(metadata, video)),
-                    sources.createMediaSource(track(metadata, audio)),
+                    audioSource(audio),
                 )
             streams.useDash(preferDash) ->
                 primary(
                     item(metadata, requireNotNull(streams.dash), MimeTypes.APPLICATION_MPD).build()
                 )
-            streams.hls != null ->
-                primary(
-                    item(metadata, requireNotNull(streams.hls), MimeTypes.APPLICATION_M3U8).build()
-                )
+            streams.hls != null -> {
+                val hls = item(metadata, requireNotNull(streams.hls), MimeTypes.APPLICATION_M3U8).build()
+                if (!streams.live) return primary(hls)
+                val refresh = LivePlaylistRefresh()
+                playlists = refresh
+                HlsMediaSource.Factory(network)
+                    .setLoadErrorHandlingPolicy(policy)
+                    .setPlaylistTrackerFactory(refresh.tracker())
+                    .createMediaSource(hls)
+            }
             streams.muxed.isNotEmpty() -> primary(track(metadata, streams.muxed.first()))
-            audio != null -> sources.createMediaSource(track(metadata, audio))
+            audio != null -> audioSource(audio)
             else -> error("No compatible streams")
         }
     }

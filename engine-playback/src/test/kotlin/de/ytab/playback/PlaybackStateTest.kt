@@ -132,6 +132,10 @@ class PlaybackStateTest {
         assertNull(current.copy(streams = broadcast).castSource)
         val live = broadcast.copy(hls = "https://example.org/live.m3u8")
         assertSame(live, current.copy(streams = live).castSource)
+        val preparing = current.copy(phase = Phase.Preparing)
+        assertSame(live, preparing.copy(streams = live).castSource)
+        assertNull(preparing.copy(streams = broadcast).castSource)
+        assertNull(preparing.castSource)
     }
 
     @Test

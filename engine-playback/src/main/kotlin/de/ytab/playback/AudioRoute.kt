@@ -37,9 +37,11 @@ internal class AudioRoute(
         else if (selected == null) selected = routed().orEmpty()
     }
 
-    fun check() {
+    fun check(removed: Set<Int> = emptySet()) {
         val previous = selected ?: return
-        val available = connected()
+        // A later output snapshot can already include a reconnected device. A confirmed
+        // removal of the selected output still cancels the old request.
+        val available = connected() - removed
         // A failed route query is inconclusive while the previous device is still present.
         val current = (routed() ?: previous).intersect(available)
         // A manual switch with the old output still connected is not a disconnect.

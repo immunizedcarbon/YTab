@@ -159,6 +159,21 @@ class BackupTest {
     }
 
     @Test
+    fun automaticSearchRoundTripsSeparatelyFromHistory() {
+        val key = "ytab_search_as_you_type"
+        val defaults = JSONObject()
+        assertTrue(SettingsCodec.options(defaults).searchAsYouType)
+        val local = JSONObject().put(key, false)
+        val shared = SettingsCodec.export(local, false)
+        assertFalse(shared.has(key))
+        val extra = SettingsCodec.export(local, true)
+        val restored = SettingsCodec.options(SettingsCodec.merge(defaults, shared, extra, false))
+        assertFalse(restored.searchAsYouType)
+        assertTrue(restored.searchHistory)
+        assertFalse(SettingsCodec.options(SettingsCodec.merge(local, shared, null, false)).searchAsYouType)
+    }
+
+    @Test
     fun movingGroupsOutOfPreferencesKeepsLocalOptions() {
         val local =
             JSONObject()

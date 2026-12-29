@@ -13,6 +13,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -337,6 +338,14 @@ fun SettingsScreen(vm: MainModel) {
                 R.string.queries,
                 "enable_search_history",
                 options.searchHistory,
+            )
+            Preference(
+                vm,
+                Icons.AutoMirrored.Filled.ManageSearch,
+                R.string.search_as_you_type,
+                "ytab_search_as_you_type",
+                options.searchAsYouType,
+                R.string.search_as_you_type_hint,
             )
             HorizontalDivider()
             Section(R.string.backup)

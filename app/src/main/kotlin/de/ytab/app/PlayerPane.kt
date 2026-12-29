@@ -38,7 +38,6 @@ import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.media3.ui.compose.state.rememberCuesState
-import coil3.compose.AsyncImage
 import de.ytab.core.Video
 import de.ytab.playback.*
 import de.ytab.youtube.Chapter
@@ -465,16 +464,7 @@ private fun BoxScope.VideoCover(
                 tint = Color.White,
             )
         } else {
-            val fallback = "https://i.ytimg.com/vi/${video.id}/hqdefault.jpg"
-            var failed by remember(video.id, video.thumbnail) { mutableStateOf(false) }
-            val cover = video.thumbnail.takeUnless { failed || it.isBlank() } ?: fallback
-            AsyncImage(
-                cover,
-                null,
-                Modifier.aspectRatio(if (portrait) ShortAspect else 16f / 9f),
-                contentScale = ContentScale.Crop,
-                onError = { if (cover != fallback) failed = true },
-            )
+            OnlineCover(video, Modifier.aspectRatio(if (portrait) ShortAspect else 16f / 9f))
         }
     }
 }

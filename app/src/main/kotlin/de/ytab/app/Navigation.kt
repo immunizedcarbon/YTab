@@ -2,8 +2,9 @@ package de.ytab.app
 
 import android.os.Bundle
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusRequester
 import de.ytab.youtube.ChannelTab
-import de.ytab.youtube.YoutubeLinks
+import de.ytab.youtube.SearchDuration
 
 enum class Page(val title: Int) {
     LIVE(R.string.live),
@@ -32,6 +33,10 @@ internal val Page.isRoot
 internal class Screen(route: Route, val channel: ChannelPages? = null) {
     var route by mutableStateOf(route)
     var remote by mutableStateOf(Results())
+    // The route retains only the last confirmed query. A preview is scoped to this screen.
+    var searchTerm by mutableStateOf(route.key)
+    var restoredDraft: String? = null
+    val searchFocus by lazy { FocusRequester() }
 }
 
 data class Route(
@@ -40,6 +45,8 @@ data class Route(
     val title: String = "",
     val remote: String = "",
     val tab: ChannelTab = ChannelTab.VIDEOS,
+    val order: SearchOrder = SearchOrder.RELEVANCE,
+    val duration: SearchDuration = SearchDuration.ANY,
 )
 
 internal const val HISTORY_LIMIT = 12
@@ -84,11 +91,8 @@ internal fun navigationState(
             pages.add(Page.SEARCH.name)
             // The text is a draft after restoration. Never submit it or save a pasted URL
             // automatically.
-            if (rememberSearch && query.length in 1..512 && !query.contains("://")) {
-                val text = query.toString()
-                if (text.split(Regex("""\s+""")).none { YoutubeLinks.parse(it) != null })
-                    putString("query", text)
-            }
+            if (rememberSearch && query.length in 1..512 && !looksLikeLink(query))
+                putString("query", query.toString())
         }
         putStringArray("pages", pages.toTypedArray())
     }

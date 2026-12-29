@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 
 /** Shares only the selected representations. No arbitrary URL, hostname or filename input. */
 internal class Relay(
@@ -23,6 +24,7 @@ internal class Relay(
     private val streams: Streams,
     private val factory: DataSource.Factory,
     private val language: String?,
+    private val relayClient: OkHttpClient,
 ) : Closeable {
     private val peer = device.address
     private val key =
@@ -87,7 +89,7 @@ internal class Relay(
         val url =
             if (streams.hls != null && picture == null) {
                 type = HlsRelay.MIME
-                val hls = HlsRelay(base, "/$key/live", legacyCast = protocol == Protocol.Cast)
+                val hls = HlsRelay(base, "/$key/live", relayClient, legacyCast = protocol == Protocol.Cast)
                 live = hls
                 hls.register(requireNotNull(streams.hls).toHttpUrl())
             } else if (

@@ -44,7 +44,7 @@ class PlaybackDependencies(
             androidx.media3.datasource.ContentDataSource(context)
         }
     val cache by lazy { MediaCache(context, youtube.dataSourceFactory()) }
-    val casting by lazy { CastController(context.applicationContext, cache.factory) }
+    val casting by lazy { CastController(context.applicationContext, cache.factory, youtube.relayClient) }
     val session = MutableStateFlow<Playback?>(null)
     internal val saves = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val progress = WatchProgress(db.library(), saves)
@@ -82,23 +82,38 @@ class PlaybackService : MediaSessionService() {
         object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = route.check()
 
-            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = route.check()
+            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+                route.check(removed.filter { it.isSink }.mapTo(mutableSetOf()) { it.id })
+            }
         }
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
+            private val access = PlaybackNetwork<Network, NetworkCapabilities> { caps ->
+                device.updateNetwork(caps)
+                if (device.online) playback.networkRestored()
+                playback.refreshPreload()
+            }
+
+            override fun onAvailable(network: Network) {
+                scope.launch { access.available(network) }
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 scope.launch {
-                    device.updateNetwork(caps)
-                    if (device.online) playback.networkRestored()
-                    playback.refreshPreload()
+                    access.capabilities(
+                        network,
+                        caps,
+                        suspended = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
+                    )
                 }
             }
 
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                scope.launch { access.blocked(network, blocked) }
+            }
+
             override fun onLost(network: Network) {
-                scope.launch {
-                    device.updateNetwork(null)
-                    playback.refreshPreload()
-                }
+                scope.launch { access.lost(network) }
             }
         }
 
@@ -129,7 +144,7 @@ class PlaybackService : MediaSessionService() {
             QueuePlayer(
                 player,
                 { playback.next(autoplay = playback.state.value.wantsPlayback) },
-                { play -> if (play != playback.state.value.wantsPlayback) playback.toggle() },
+                { play -> playback.setPendingPlay(play) },
                 { playback.close() },
             )
         // Keep the transport slots free. Both endpoints already close the session on STOP.

@@ -37,6 +37,11 @@ internal class Screen(route: Route, val channel: ChannelPages? = null) {
     var searchTerm by mutableStateOf(route.key)
     var restoredDraft: String? = null
     val searchFocus by lazy { FocusRequester() }
+    // Survive temporary removal of the search UI during full screen and picture-in-picture.
+    var searchIndex = 0
+    var searchOffset = 0
+    var suggestedFor by mutableStateOf("")
+    var onlineSuggestions by mutableStateOf(emptyList<String>())
 }
 
 data class Route(

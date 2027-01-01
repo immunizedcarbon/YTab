@@ -6,7 +6,9 @@ import android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
 import de.ytab.core.Options
 import de.ytab.core.Video
 import de.ytab.youtube.AccessReason
+import de.ytab.youtube.FormatChangedException
 import de.ytab.youtube.RateLimitedException
+import de.ytab.youtube.SabrStalledException
 import de.ytab.youtube.VideoAccessException
 import de.ytab.youtube.VideoUnavailableException
 import java.io.IOException
@@ -15,6 +17,27 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PolicyTest {
+    @Test
+    fun exhaustedSeeksReturnToThePlayerWithoutRepeatingTheLoaderBudget() {
+        val stalled = SabrStalledException()
+        val wrapped = IOException(stalled)
+        assertEquals(ErrorKind.Source, stalled.mediaSourceError())
+        assertEquals(ErrorKind.Source, wrapped.mediaSourceError())
+        assertNull(wrapped.terminalMediaError())
+        val recovery = Recovery()
+        for (attempt in 1..3)
+            assertEquals(
+                Phase.Recovering(ErrorKind.Source, attempt),
+                recovery.failure(wrapped.mediaSourceError()!!, online = true),
+            )
+        assertEquals(Phase.Failed(ErrorKind.Source), recovery.failure(ErrorKind.Source, true))
+        assertEquals(ErrorKind.Expired, IOException(FormatChangedException()).mediaSourceError())
+        assertEquals(ErrorKind.Source, IOException(UnsupportedLiveWindow()).mediaSourceError())
+        assertEquals(ErrorKind.RateLimit, IOException(RateLimitedException()).mediaSourceError())
+        assertNull(IOException(stalled.message).mediaSourceError())
+        assertNull(UnknownHostException().mediaSourceError())
+    }
+
     @Test
     fun providerRefusalsAndThrottlingStopLoaderRetries() {
         assertEquals(

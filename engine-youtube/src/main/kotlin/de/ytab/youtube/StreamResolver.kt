@@ -147,3 +147,6 @@ internal class ResolutionCache(private val clock: () -> Long = System::nanoTime)
 
 /** Re-resolve the track list instead of retrying an obsolete Media3 resource. */
 class FormatChangedException : IOException("YouTube rendition changed")
+
+/** The reader has exhausted its seek budget for this stream. */
+class SabrStalledException : IOException("SABR stalled")

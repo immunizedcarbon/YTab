@@ -34,7 +34,7 @@ To update, open the APK and choose **Update**. Your library and settings stay on
 
 ## Finding videos
 
-Type at least two characters and pause. YTab sends your text to Google for YouTube suggestions and then to YouTube for results. Tap a suggestion to search or tap its arrow to keep editing. Turn off **Settings → History → Search as you type** to wait for confirmation before sending a query. **Search history** is a separate setting. Only searches you confirm are saved. Recognized links and restored drafts wait for you to act.
+Type at least two characters and pause. YTab sends your text to Google for YouTube suggestions and then to YouTube for results. Tap a suggestion to search or tap its arrow to keep editing. Turn off **Settings → History → Search as you type** to wait for confirmation before sending a query. **Search history** is a separate setting. Only searches you confirm are saved. Recognized links and restored drafts wait for you to confirm. When you return from full screen or picture-in-picture, the same search keeps its suggestions and scroll position.
 
 Tap **Relevance** to sort the videos you’ve loaded by age or length. **Newest first** estimates age from labels like “2 days ago”. Ties keep their original order and missing values come last. **Load more** adds another page to the same sorted list. **Any length** filters the search on YouTube by video length, including subsequent pages.
 

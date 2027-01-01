@@ -1,6 +1,7 @@
 package de.ytab.youtube.sabr
 
 import de.ytab.youtube.FormatChangedException
+import de.ytab.youtube.SabrStalledException
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -19,7 +20,7 @@ internal class SabrReader(
     private val execute: (Request) -> Response,
     session: Session,
     selected: Rendition,
-    start: Long,
+    private val start: Long,
     private val reload: (Session, String) -> Session,
 ) : Closeable {
     private val state = RequestState(session, selected)
@@ -29,6 +30,12 @@ internal class SabrReader(
     private var offset = start
     private var requestStart = start
     private var emptyResponses = 0
+    private var stalledResponses = 0
+    private var prerollBytes = 0L
+    private var prerollEnd = 0L
+    private var prerollMs = 0L
+    private var approaching = false
+    private var jumpedForward = false
     private var seeks = 0
     private var refreshes = 0
     private var requestCount = 0
@@ -85,7 +92,14 @@ internal class SabrReader(
             if (++seeks > 5 || state.positionMs == 0L) throw IOException("SABR byte range gap")
             val correction = (estimate(segment.offset) - estimate(offset)).coerceAtLeast(1_000)
             val position = (segment.startMs - correction - 1_000L * seeks).coerceAtLeast(0)
-            state.positionMs = if (seeks == 5) 0 else minOf(state.positionMs - 1, position)
+            // A forward correction can overshoot. Resume at the last verified boundary.
+            val earlier =
+                when {
+                    seeks == 5 -> 0L
+                    offset == start && prerollMs in 1L until state.positionMs -> prerollMs
+                    else -> minOf(state.positionMs - 1, position)
+                }
+            state.reposition(earlier)
             closeResponse()
             return
         }
@@ -109,6 +123,10 @@ internal class SabrReader(
             throw IOException("SABR segment outside expected range")
         segment.consumed += length
         val skipped = minOf(offset - from, length)
+        if (offset == start) {
+            prerollBytes += skipped
+            if (prerollBytes > 16L * 1024 * 1024) throw SabrStalledException()
+        }
         source.skip(skipped)
         pending = (length - skipped).toInt()
         offset += pending
@@ -120,15 +138,28 @@ internal class SabrReader(
         if (segment.size > 0 && segment.size != segment.consumed)
             throw IOException("Truncated SABR segment")
         state.append(segment)
+        if (!segment.init && segment.consumed > 0 && offset == start) {
+            val end = segment.offset + segment.consumed
+            if (end > prerollEnd) {
+                approaching = true
+                prerollEnd = end
+                prerollMs = state.positionMs
+            }
+        }
     }
 
     private fun finish() {
         if (headers.isNotEmpty()) throw IOException("Incomplete SABR response")
         closeResponse()
         if (offset == requestStart) {
-            if (++emptyResponses > 5) throw IOException("SABR stalled")
+            // A VBR seek can consume several full responses before reaching the first
+            // requested byte. Repeated segments must not renew this allowance.
+            emptyResponses++
+            stalledResponses = if (approaching) 0 else stalledResponses + 1
+            if (stalledResponses >= 6 || emptyResponses >= 24) throw SabrStalledException()
         } else {
             emptyResponses = 0
+            stalledResponses = 0
         }
         // A pending challenge initially returns valid media, then just backoff policies.
         // Obtain the proof while those first seconds are still buffered.
@@ -140,6 +171,17 @@ internal class SabrReader(
         if (pending || state.protection >= 3 || (state.protection == 2 && emptyResponses >= 2)) {
             if (state.session.token == null) state.reload = ""
             else throw IOException("YouTube attestation required")
+        }
+        if (
+            approaching && offset == start && !jumpedForward && seeks == 0 &&
+                state.reload == null && state.positionMs == prerollMs && prerollMs > 0
+        ) {
+            // Try one conservative jump for a distant target, then read sequentially.
+            val step = estimate(start - prerollEnd) / 2
+            if (step >= 4000 && prerollMs < state.session.durationMs - step) {
+                state.reposition(prerollMs + step)
+                jumpedForward = true
+            }
         }
     }
 
@@ -198,6 +240,7 @@ internal class SabrReader(
         requestCount = 0
         requestSize = 0
         requestStart = offset
+        approaching = false
         response = result
     }
 

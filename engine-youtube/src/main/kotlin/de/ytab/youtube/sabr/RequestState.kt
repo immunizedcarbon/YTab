@@ -28,6 +28,13 @@ internal class RequestState(var session: Session, var selected: Rendition) {
         requestNumber = 0
     }
 
+    fun reposition(ms: Long) {
+        // A byte correction starts a new range. The old one may cover the requested time.
+        first = null
+        last = null
+        positionMs = ms
+    }
+
     fun append(segment: Segment) {
         if (segment.init) {
             initialized = true

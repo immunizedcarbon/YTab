@@ -35,25 +35,23 @@ internal fun SearchScreen(vm: MainModel, screen: Screen) {
     val active = screen === vm.screen && !vm.expanded
     val auto = screen.canPreview(term, options.searchAsYouType)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var online by remember(screen) { mutableStateOf(emptyList<String>()) }
-    var suggestedFor by remember(screen) { mutableStateOf("") }
     LaunchedEffect(screen, lifecycle, term, active, confirmed, auto) {
         if (!active) return@LaunchedEffect
         screen.editDraft(term)
         if (!confirmed) vm.cancelSearchPreview(screen)
         if (!auto) {
-            suggestedFor = ""
-            online = emptyList()
+            screen.suggestedFor = ""
+            screen.onlineSuggestions = emptyList()
             return@LaunchedEffect
         }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 delay(240)
-                if (suggestedFor != term) launch {
+                if (screen.suggestedFor != term) launch {
                     val matches = vm.graph.youtube.suggestions(term)
                     ensureActive()
-                    suggestedFor = term
-                    online = matches
+                    screen.suggestedFor = term
+                    screen.onlineSuggestions = matches
                 }
                 delay(360)
                 if (screen.searchTerm != term) vm.previewSearch(screen, term)
@@ -73,8 +71,8 @@ internal fun SearchScreen(vm: MainModel, screen: Screen) {
             // Only keep completions that still match when the input changes.
             val matches = when {
                 !auto -> emptyList()
-                suggestedFor == term -> online
-                else -> online.filter { it.startsWith(term, true) }
+                screen.suggestedFor == term -> screen.onlineSuggestions
+                else -> screen.onlineSuggestions.filter { it.startsWith(term, true) }
             }
             suggestions(term, recent, matches)
         }
@@ -83,8 +81,18 @@ internal fun SearchScreen(vm: MainModel, screen: Screen) {
     val videos = remember(results?.videos, results?.stats, route.order) {
         results?.orderedVideos(route.order).orEmpty()
     }
-    val grid = rememberLazyGridState()
-    LaunchedEffect(term, route.order, route.duration, confirmed) { grid.requestScrollToItem(0) }
+    val grid = remember(screen) { LazyGridState(screen.searchIndex, screen.searchOffset) }
+    var initialized by remember(grid) { mutableStateOf(false) }
+    LaunchedEffect(term, route.order, route.duration, confirmed) {
+        if (initialized) grid.requestScrollToItem(0)
+        initialized = true
+    }
+    DisposableEffect(grid) {
+        onDispose {
+            screen.searchIndex = grid.firstVisibleItemIndex
+            screen.searchOffset = grid.firstVisibleItemScrollOffset
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         if (confirmed || auto) SearchFilters(vm, screen)
         PullToRefreshBox(

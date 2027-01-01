@@ -123,7 +123,7 @@ class YoutubeTest {
         assertThrows(IOException::class.java) { Proto(byteArrayOf(10, 4, 1)) }
     }
 
-    private fun session(length: Long): Session {
+    private fun session(length: Long, durationMs: Long = 5000): Session {
         fun rendition(itag: Int, mime: String) =
             Rendition(
                 Track("", mime, "", 128000, 0, 0, null, true, itag, length, "track-$itag", ""),
@@ -132,7 +132,7 @@ class YoutubeTest {
             )
         return Session(
             id,
-            5000,
+            durationMs,
             "https://example.googlevideo.com/videoplayback",
             byteArrayOf(1),
             Client.Android,
@@ -155,6 +155,156 @@ class YoutubeTest {
             .protocol(Protocol.HTTP_2)
             .body(bytes.inputStream().source().buffer().asResponseBody())
             .build()
+
+    private fun videoSegment(offset: Int, timeMs: Long): ByteArray =
+        Buffer()
+            .frame(
+                20,
+                encode {
+                    int(1, 1)
+                    int(3, 137)
+                    int(6, offset.toLong())
+                    int(9, offset / 2L)
+                    int(11, timeMs)
+                    int(12, 1000)
+                    int(14, 2)
+                },
+            )
+            .frame(21, byteArrayOf(1, offset.toByte(), (offset + 1).toByte()))
+            .frame(22, byteArrayOf(1))
+            .readByteArray()
+
+    @Test
+    fun seekAcceptsLongPrerollOnlyFromAdvancingVideoSegments() {
+        val session = session(20, 10_000)
+        var calls = 0
+        val execute: (Request) -> Response = {
+            check(calls < 10)
+            val index = calls++
+            it.response(videoSegment(index * 2, index * 1000L))
+        }
+        SabrReader(execute, session, session.renditions.last(), 17) { _, _ -> error("Reload") }
+            .use {
+                val data = ByteArray(3)
+                assertEquals(1, it.read(data, 0, 3))
+                assertEquals(2, it.read(data, 1, 2))
+                assertArrayEquals(byteArrayOf(17, 18, 19), data)
+                assertEquals(-1, it.read(data, 0, 1))
+            }
+        assertEquals(10, calls)
+    }
+
+    @Test
+    fun repeatedPrerollAndTinyAdvancesAreBounded() {
+        fun requests(repeat: Boolean): Int {
+            val session = session(100)
+            var calls = 0
+            val execute: (Request) -> Response = {
+                check(calls < 25)
+                val offset = if (repeat) 0 else calls * 2
+                calls++
+                it.response(videoSegment(offset, 0))
+            }
+            SabrReader(execute, session, session.renditions.last(), 99) { _, _ -> error("Reload") }
+                .use {
+                    val error =
+                        assertThrows(SabrStalledException::class.java) { it.read(ByteArray(1), 0, 1) }
+                    assertEquals("SABR stalled", error.message)
+                }
+            return calls
+        }
+        assertEquals(7, requests(true))
+        assertEquals(24, requests(false))
+    }
+
+    @Test
+    fun repeatedLargePrerollHitsByteBudgetBeforeStallCount() {
+        val session = session(32L * 1024 * 1024)
+        val header = encode {
+            int(1, 1)
+            int(3, 137)
+            int(14, 3L * 1024 * 1024)
+        }
+        val bytes =
+            Buffer()
+                .frame(20, header)
+                .frame(21, ByteArray(3 * 1024 * 1024 + 1).apply { this[0] = 1 })
+                .frame(22, byteArrayOf(1))
+                .readByteArray()
+        var calls = 0
+        val execute: (Request) -> Response = {
+            check(++calls <= 6)
+            it.response(bytes)
+        }
+        SabrReader(execute, session, session.renditions.last(), 20L * 1024 * 1024) { _, _ ->
+                error("Reload")
+            }
+            .use {
+                assertThrows(SabrStalledException::class.java) { it.read(ByteArray(1), 0, 1) }
+            }
+        assertEquals(6, calls)
+    }
+
+    private fun Request.sabrBody(): Proto {
+        val buffer = Buffer()
+        requireNotNull(body).writeTo(buffer)
+        return Proto(buffer.readByteArray())
+    }
+
+    @Test
+    fun forwardCorrectionThatOvershootsResumesAtLastCompleteSegment() {
+        val session = session(100, 100_000)
+        val positions = mutableListOf<Long>()
+        val ranges = mutableListOf<Int>()
+        val execute: (Request) -> Response = { request ->
+            val body = request.sabrBody()
+            positions += requireNotNull(body.message(1)).number(28)
+            ranges += body.messages(3).size
+            request.response(
+                when (positions.size) {
+                    1 -> videoSegment(10, 20_000)
+                    2 -> videoSegment(86, 54_000)
+                    3 -> videoSegment(12, 21_000)
+                    4 -> videoSegment(80, 52_000)
+                    else -> error("Unexpected request")
+                }
+            )
+        }
+        SabrReader(execute, session, session.renditions.last(), 81) { _, _ -> error("Reload") }
+            .use {
+                val result = ByteArray(1)
+                assertEquals(1, it.read(result, 0, 1))
+                assertEquals(81, result.single().toInt())
+            }
+        assertEquals(79_500L, positions.first())
+        assertTrue(positions[1] in 21_001L until 79_500L)
+        assertEquals(listOf(21_000L, 22_000L), positions.takeLast(2))
+        assertEquals(listOf(1, 1, 1, 2), ranges)
+    }
+
+    @Test
+    fun backwardCorrectionDoesNotAdvertiseTheDiscardedVideoRange() {
+        val session = session(20)
+        val ranges = mutableListOf<Int>()
+        val execute: (Request) -> Response = { request ->
+            ranges += request.sabrBody().messages(3).size
+            request.response(
+                when (ranges.size) {
+                    1 -> videoSegment(10, 2000)
+                    2 -> videoSegment(18, 4000)
+                    3 -> videoSegment(16, 3000)
+                    else -> error("Unexpected request")
+                }
+            )
+        }
+        SabrReader(execute, session, session.renditions.last(), 17) { _, _ -> error("Reload") }
+            .use {
+                val data = ByteArray(1)
+                assertEquals(1, it.read(data, 0, 1))
+                assertEquals(17, data.single().toInt())
+            }
+        assertEquals(listOf(1, 2, 1), ranges)
+    }
 
     @Test
     fun largeMediaFrameSupportsPartialReadsAndChecksLengthBeforeReturningData() {

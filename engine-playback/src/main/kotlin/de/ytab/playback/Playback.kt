@@ -5,7 +5,6 @@ package de.ytab.playback
 import android.net.Uri
 import androidx.media3.common.*
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import de.ytab.cast.QueueStart
@@ -893,17 +892,9 @@ internal constructor(
             }
             return
         }
-        val status =
-            generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull()
-                ?.responseCode
         val cause =
-            error.terminalMediaError()
+            error.mediaSourceError()
                 ?: when {
-                    generateSequence<Throwable>(error) { it.cause }
-                        .any { it is de.ytab.youtube.FormatChangedException } -> ErrorKind.Expired
-                    status == 403 || status == 410 -> ErrorKind.Expired
                     error.errorCode in 4000..4999 -> ErrorKind.Decoder
                     error.errorCode in 2000..2999 -> ErrorKind.Network
                     else -> ErrorKind.Source

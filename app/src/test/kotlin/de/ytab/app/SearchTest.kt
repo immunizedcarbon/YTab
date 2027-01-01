@@ -24,6 +24,21 @@ class SearchTest {
     }
 
     @Test
+    fun recognizesLocalAndInternationalLinksWithoutBlockingOrdinaryPunctuation() {
+        val page = Screen(Route(Page.SEARCH))
+        for (text in listOf(
+            "test //intranet/path", "localhost:8080", "intranet:8080/path",
+            "例子.测试/path", "пример.рф",
+        )) {
+            assertTrue(looksLikeLink(text))
+            assertFalse(page.canPreview(text, true))
+        }
+        for (text in listOf("10:30 Uhr", "Kapitel:2", "Version 2.0", "AC/DC", "Pop // Jazz")) {
+            assertTrue(page.canPreview(text, true))
+        }
+    }
+
+    @Test
     fun retypingAFormerQueryGoesThroughDebounceAgain() {
         val page = Screen(Route(Page.SEARCH, "cat"))
         page.editDraft("cats")

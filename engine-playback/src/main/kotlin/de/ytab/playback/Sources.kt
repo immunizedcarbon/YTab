@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import de.ytab.core.Video
 import de.ytab.youtube.FormatChangedException
 import de.ytab.youtube.RateLimitedException
+import de.ytab.youtube.SabrStalledException
 import de.ytab.youtube.Streams
 import de.ytab.youtube.Track
 import de.ytab.youtube.VideoAccessException
@@ -41,6 +42,21 @@ internal fun Throwable.terminalMediaError(): ErrorKind? =
                 else -> null
             }
         }
+
+/** Only the player can select a new source. Reopening the same request repeats the work. */
+internal fun Throwable.mediaSourceError(): ErrorKind? =
+    terminalMediaError()
+        ?: generateSequence(this) { it.cause }
+            .firstNotNullOfOrNull { cause ->
+                when (cause) {
+                    is FormatChangedException -> ErrorKind.Expired
+                    is SabrStalledException, is UnsupportedLiveWindow -> ErrorKind.Source
+                    is HttpDataSource.InvalidResponseCodeException ->
+                        if (cause.responseCode == 403 || cause.responseCode == 410) ErrorKind.Expired
+                        else null
+                    else -> null
+                }
+            }
 
 internal fun Streams.useDash(preferDash: Boolean) =
     dash != null && (hls == null || live && preferDash)
@@ -78,16 +94,7 @@ internal class Sources(
             override fun getRetryDelayMsFor(
                 loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo
             ): Long {
-                // A stale representation cannot be fixed by retrying the same DataSpec.
-                val error = loadErrorInfo.exception
-                if (
-                    error is FormatChangedException ||
-                        error is UnsupportedLiveWindow ||
-                        error.terminalMediaError() != null ||
-                        error is HttpDataSource.InvalidResponseCodeException &&
-                            error.responseCode in setOf(403, 410)
-                )
-                    return C.TIME_UNSET
+                if (loadErrorInfo.exception.mediaSourceError() != null) return C.TIME_UNSET
                 return super.getRetryDelayMsFor(loadErrorInfo)
             }
         }

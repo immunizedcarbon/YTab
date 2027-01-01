@@ -30,7 +30,10 @@ internal fun Results.orderedVideos(order: SearchOrder): List<Video> {
 // Reject links before they are complete enough to open, including links inside shared text.
 private val linkPattern =
     Regex(
-        """(?i)://|\b(?:www\.|(?:https?|content|file|intent):|[\w-]+\.[a-z]{2,}\b)|\S@\S""" +
+        """(?i)://|(?:^|\s)//[\p{L}\d_-]|\S@\S""" +
+            """|\b(?:www\.|(?:https?|content|file|intent):)""" +
+            """|(?<![\p{L}\d_-])[\p{L}\d_-]+\.\p{L}{2,}(?![\p{L}\d_])""" +
+            """|\b(?:localhost:\d{1,5}\b|\p{L}[\p{L}\d_-]*:\d{1,5}[/#?])""" +
             """|\b(?:\d{1,3}\.){3}\d{1,3}\b|\[[0-9a-f:]*:[0-9a-f:]+]"""
     )
 
